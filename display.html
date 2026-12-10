@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v1";
+  var APP_VERSION = "v2";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,13 +23,13 @@
   }catch(e){}
 })();
 </script>
-<title>ケントゥAI 表示 v1</title>
+<title>ケントゥAI 表示 v2</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
        font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif}
-  /* ---- 簡易アバター（右下） ---- */
-  #avatarWrap{position:fixed;right:48px;bottom:150px;width:240px;text-align:center;
+  /* ---- 簡易アバター（左下） ---- */
+  #avatarWrap{position:fixed;left:48px;bottom:64px;width:240px;text-align:center;
               transition:opacity .8s;pointer-events:none}
   #avatarWrap.idle{opacity:.85}
   #avatar{position:relative;width:200px;height:200px;margin:0 auto;
@@ -62,13 +62,21 @@
   #namePlate{display:inline-block;margin-top:14px;padding:6px 22px;border-radius:999px;
              background:#7c3aed;color:#fff;font-size:26px;font-weight:800;
              text-shadow:1px 1px 0 rgba(0,0,0,.4)}
-  /* ---- 字幕 ---- */
-  #subtitle{position:fixed;left:0;right:0;bottom:36px;padding:0 64px;text-align:center;
-            color:#fff;font-size:46px;font-weight:800;line-height:1.35;word-break:break-word;
-            opacity:0;transition:opacity .4s;pointer-events:none;
-            text-shadow:2px 2px 0 #000,-2px 2px 0 #000,2px -2px 0 #000,-2px -2px 0 #000,
-                        0 2px 0 #000,0 -2px 0 #000,2px 0 0 #000,-2px 0 0 #000}
-  #subtitle.show{opacity:1}
+  /* ---- 字幕（アバター右側の吹き出し） ---- */
+  #subtitle{position:fixed;left:320px;bottom:120px;max-width:980px;
+            padding:26px 34px;text-align:left;
+            background:rgba(18,12,32,.88);border:4px solid #7c3aed;border-radius:28px;
+            box-shadow:0 12px 36px rgba(0,0,0,.5);
+            color:#fff;font-size:46px;font-weight:800;line-height:1.4;word-break:break-word;
+            opacity:0;transform:translateY(10px);transition:opacity .3s,transform .3s;
+            pointer-events:none}
+  #subtitle::before{content:"";position:absolute;left:-24px;bottom:44px;
+                    border-style:solid;border-width:14px 24px 14px 0;
+                    border-color:transparent #7c3aed transparent transparent}
+  #subtitle::after{content:"";position:absolute;left:-15px;bottom:48px;
+                   border-style:solid;border-width:10px 18px 10px 0;
+                   border-color:transparent rgba(18,12,32,.88) transparent transparent}
+  #subtitle.show{opacity:1;transform:translateY(0)}
   /* ---- 接続バッジ（読み込み直後だけ） ---- */
   #badge{position:fixed;left:24px;top:24px;padding:8px 18px;border-radius:999px;
          background:rgba(20,60,30,.85);color:#9f9;font-size:20px;font-weight:700;

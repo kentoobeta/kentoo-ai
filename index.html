@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v1";
+  var APP_VERSION = "v2";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ケントゥAI 聞き役 v1</title>
+<title>ケントゥAI 聞き役 v2</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -41,6 +41,9 @@
   .url{word-break:break-all;background:#100c18;padding:10px;border-radius:8px;font-size:13px}
   .hint{color:#aa9;font-size:13px;line-height:1.7}
   #status{margin-left:12px;color:#9f9}
+  #chatStatus{color:#fbbf24;font-weight:700}
+  #chatStatus.ok{color:#4ade80}
+  #latestComment{color:#cbd5e1;font-size:14px;margin-top:10px;word-break:break-word;min-height:20px}
   #log{list-style:none;margin:0;padding:0;font-size:14px;line-height:1.8;max-height:220px;overflow:auto}
   #log .t{color:#887;font-size:12px;margin-right:8px}
   #log .kind{color:#f0abfc;font-size:12px;margin-right:6px}
@@ -49,7 +52,7 @@
 </style>
 </head>
 <body>
-<h1>ケントゥAI 聞き役 v1</h1>
+<h1>ケントゥAI 聞き役 v2</h1>
 <p class="sub">「ケントゥAI」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でケントゥAIに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -65,6 +68,16 @@
     <input id="testText" type="text" placeholder="テスト送信（会話モード中のみ）">
     <button id="testBtn" class="sub2" type="button">送信</button>
   </div>
+</div>
+
+<div class="card">
+  <p class="hint" style="margin-top:0">Twitchコメント読み取り（匿名接続・ログイン不要）。会話モード中だけコメントがケントゥAIに送られる。待機中は送らない。</p>
+  <div class="row">
+    <input id="twitchChannel" type="text" value="kentoobeta" placeholder="Twitchチャンネル名（例: kentoobeta）" autocomplete="off" spellcheck="false">
+    <button id="chatReconnect" class="sub2" type="button">このチャンネルに接続</button>
+    <span id="chatStatus">未接続</span>
+  </div>
+  <div id="latestComment"></div>
 </div>
 
 <div class="card">
@@ -94,7 +107,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=1";
+  location.origin + baseDir + "display.html?room=" + room + "&v=2";
 $("regen").onclick = () => {
   if (!confirm("URLを作り直すと、OBS側のURLも貼り直しになるよ。いい？")) return;
   localStorage.removeItem("kentooai-room"); location.search = "";
@@ -156,6 +169,14 @@ function pushUtterance(text, kind) {
   fetch(api("utterances"), { method: "POST", body: JSON.stringify(data) })
     .then(r => { if (!r.ok) throw new Error(r.status); logLine(data); })
     .catch(() => logLine({ text: "（送信失敗）" + text, ts: data.ts, kind: "error" }));
+}
+function pushComment(user, text) {
+  const data = { user, text, ts: Date.now() };
+  fetch(api("comments"), { method: "POST", body: JSON.stringify(data) })
+    .then(r => { if (!r.ok) throw new Error(r.status);
+                 logLine({ text: user + ": " + text, ts: data.ts, kind: "comment" }); })
+    .catch(() => logLine({ text: "（コメント送信失敗）" + user + ": " + text,
+                           ts: data.ts, kind: "error" }));
 }
 function publishState() {
   fetch(api("state"), { method: "PUT",
@@ -234,6 +255,75 @@ function handleFinal(raw) {
   if (BYE_RE.test(text)) { setMode(false); return; }
   pushUtterance(text, "utterance");
 }
+
+
+/* ---------- Twitchチャット読み取り（匿名IRC WebSocket） ----------
+   ログイン不要の justinfan 匿名接続。会話モード中のみ comments へ push し、
+   待機中は接続を維持したまま送らない。切断時は自動再接続（指数バックオフ）。 */
+const TwitchChat = (() => {
+  let ws = null, channel = "", generation = 0, retryMs = 3000, retryTimer = null;
+  const saved = (localStorage.getItem("kentooai-twitch-channel") || "").trim();
+  if (saved) $("twitchChannel").value = saved;
+  function normalize(v) {
+    return (v || "").trim().toLowerCase().replace(/^#/, "").replace(/[^a-z0-9_]/g, "");
+  }
+  function setStatus(text, ok) {
+    const el = $("chatStatus");
+    el.textContent = text;
+    el.className = ok ? "ok" : "";
+  }
+  function scheduleReconnect(gen) {
+    if (gen !== generation) return;
+    clearTimeout(retryTimer);
+    setStatus("切断（" + Math.round(retryMs / 1000) + "秒後に再接続）", false);
+    retryTimer = setTimeout(() => { if (gen === generation) connect(); }, retryMs);
+    retryMs = Math.min(retryMs * 2, 30000);
+  }
+  function handleLine(line) {
+    if (line.startsWith("PING")) {
+      try { ws.send("PONG :tmi.twitch.tv"); } catch (e) {}
+      return;
+    }
+    /* [@tags] :user!user@user.tmi.twitch.tv PRIVMSG #channel :text */
+    const m = line.match(/^(?:@\S+ )?:([^!@\s]+)![^ ]+ PRIVMSG #[^ ]+ :(.*)$/);
+    if (!m) return;
+    const user = m[1], text = m[2].trim();
+    if (!text) return;
+    $("latestComment").textContent = "最新コメント: " + user + ": " + text +
+      (conversation ? "" : "（待機中なので未送信）");
+    if (conversation) pushComment(user, text);
+  }
+  function connect() {
+    const ch = normalize($("twitchChannel").value) || "kentoobeta";
+    $("twitchChannel").value = ch;
+    localStorage.setItem("kentooai-twitch-channel", ch);
+    channel = ch;
+    const gen = ++generation;
+    clearTimeout(retryTimer);
+    try { if (ws) ws.close(); } catch (e) {}
+    setStatus("接続中… #" + ch, false);
+    ws = new WebSocket("wss://irc-ws.chat.twitch.tv:443");
+    ws.onopen = () => {
+      if (gen !== generation) return;
+      retryMs = 3000;
+      ws.send("CAP REQ :twitch.tv/tags twitch.tv/commands");
+      ws.send("PASS SCHMOOPIIE");
+      ws.send("NICK justinfan" + Math.floor(10000 + Math.random() * 90000));
+      ws.send("JOIN #" + channel);
+      setStatus("接続済み #" + channel, true);
+    };
+    ws.onmessage = e => {
+      if (gen !== generation) return;
+      String(e.data).split("\r\n").forEach(line => { if (line) handleLine(line); });
+    };
+    ws.onerror = () => { try { ws.close(); } catch (e) {} };
+    ws.onclose = () => scheduleReconnect(gen);
+  }
+  $("chatReconnect").onclick = connect;
+  $("twitchChannel").addEventListener("keydown", e => { if (e.key === "Enter") connect(); });
+  connect();
+  return { connect };
+})();
 
 /* ---------- 音声認識（ライブ字幕ツールから踏襲） ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;

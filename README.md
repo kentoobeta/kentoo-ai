@@ -1,8 +1,9 @@
-# ケントゥAI 二人配信ツール（プロトタイプ v1）
+# ケントゥAI 二人配信ツール（プロトタイプ v2）
 
 OBS配信で「ケントゥAI」と漫才コンビのように掛け合うためのツール。
 Suzukiが声で話しかけると文字になって中継され、Muse側が作った返事（音声＋字幕）が
-OBS画面のアバターから自動再生される。
+OBS画面左下のアバターから自動再生される（字幕はアバター右側の吹き出し表示）。
+会話モード中はTwitchコメントも読み取って中継される。
 
 既存ツール（ライブ字幕 / 情報テロップ / 聞き役まとめ）と同じ方式:
 静的HTML + Firebase RTDB relay（SDK不要、REST/SSE）、per-browser room ID、
@@ -12,8 +13,8 @@ OBS画面のアバターから自動再生される。
 
 | ファイル | 役割 |
 |---|---|
-| `index.html` | 聞き役ページ。Chrome音声認識でSuzukiの声を文字起こしし、RTDBへ送る |
-| `display.html` | OBSブラウザソース用。返信を監視して音声自動再生＋字幕＋簡易アバター |
+| `index.html` | 聞き役ページ。Chrome音声認識でSuzukiの声を文字起こしし、Twitchコメントも読み取ってRTDBへ送る |
+| `display.html` | OBSブラウザソース用。返信を監視して音声自動再生＋左下アバター＋吹き出し字幕 |
 | `version.json` | 自動更新チェック用（index/display の `APP_VERSION` と同期させる） |
 
 中継先: `https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app`
@@ -23,12 +24,16 @@ localStorage（`kentooai-room`）に保存される。ルールは既存の `roo
 ## 使い方
 
 1. 聞き役ページ（`index.html`）を Chrome / Edge で開き、「聞き取りを始める」→マイク許可
-2. ページに表示されるOBS用URL（`display.html?room=...&v=1`）をOBSのブラウザソースに貼る
+2. ページに表示されるOBS用URL（`display.html?room=...&v=2`）をOBSのブラウザソースに貼る
    （幅1920・高さ1080。「表示されていないときにソースをシャットダウン」はOFF推奨）
 3. 「ケントゥAI」と呼ぶと会話モード開始。「ケントゥAI、今日何してた？」のように
    続きを話すとそのまま発話として送られる
 4. 「帰っていいよ」で待機に戻る
 5. 手動ボタンでも会話モードの開始/終了、テスト送信ができる
+6. Twitchコメントは聞き役ページが匿名IRC（ログイン不要）で自動接続して読み取る。
+   チャンネル名は入力欄で変更可能（初期値 `kentoobeta`、ブラウザに保存される）。
+   接続状態と最新コメントが聞き役ページに表示され、切断時は自動再接続する。
+   **コメントが中継されるのは会話モード中だけ**（待機中は接続維持のみで送らない）
 
 注意:
 
@@ -69,6 +74,24 @@ localStorage（`kentooai-room`）に保存される。ルールは既存の `roo
 
 `mode` は `"conversation"`（会話中）/ `"standby"`（待機中）。
 
+### comments（聞き役 → Muse）
+
+会話モード中に届いたTwitchコメントが1件ずつ POST（RTDB push）で追加される。
+待機中のコメントは送られない。キーはRTDB生成のpush ID（時系列順）。
+
+```json
+{
+  "user": "viewer_name",
+  "text": "ケントゥAIつよい",
+  "ts": 1765412345678
+}
+```
+
+- 読み取りは匿名IRC WebSocket（`wss://irc-ws.chat.twitch.tv:443`、
+  `NICK justinfan`＋ランダム数字、`JOIN #kentoobeta`）。ログイン・トークン不要
+- チャンネル名は聞き役ページの入力欄で変更可能（初期値 `kentoobeta`）
+- 処理済みのコメントはClaude側で削除するか、最後に処理したpush IDを覚えて差分だけ読む
+
 ### reply（Muse → OBS表示）
 
 返事のたびに PUT で上書き。display側は SSE＋2秒ポーリング（ETag条件付き）で監視し、
@@ -82,7 +105,8 @@ localStorage（`kentooai-room`）に保存される。ルールは既存の `roo
 }
 ```
 
-- `text`: 字幕表示用（音声なしでも字幕だけ3秒表示される）
+- `text`: 字幕表示用。左下アバターの右側に吹き出し風（背景付き）で表示される
+  （音声なしでも字幕だけ3秒表示される）
 - `ts`: ミリ秒epoch。display側の重複再生防止と古い返信の無視に使うので**毎回新しい値**にする
 - 音声は次のどちらか:
   - `audioBase64`: data URI（`data:audio/mpeg;base64,...`）か、生base64＋任意で `mime`
@@ -108,6 +132,7 @@ room ID は聞き役ページのOBS用URL（`display.html?room=XXXX`）の XXXX 
 ROOM=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 BASE=https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app
 curl -s "$BASE/rooms/$ROOM/kentooai/utterances.json"
+curl -s "$BASE/rooms/$ROOM/kentooai/comments.json"   # 会話モード中のTwitchコメント
 # 処理済みを消す場合:
 curl -s -X DELETE "$BASE/rooms/$ROOM/kentooai/utterances/<pushId>.json"
 ```
@@ -155,7 +180,8 @@ curl -s -X PUT -H "Content-Type: application/json" \
 - 音声認識はChrome/EdgeのWeb Speech API（ja-JP）。認識中、音声はGoogleのサーバーへ
   送られる（ブラウザ仕様）。「ケントゥAI」の認識表記ゆれ（ケント AI / ケントゥエーアイ等）は
   正規表現で吸収しているが、拾えない場合は手動ボタンで開始できる
-- Twitchチャット読み取りは未実装（後日）。コメント返信はまだできない
+- Twitchコメントは匿名IRC読み取りのみ（投稿はできない）。コメント量が多いと
+  会話モード中は全件がRTDBに積まれるので、Muse側で間引いて読むこと
 - Muse側の自動返信ループ（発話を監視して返事を書く仕組み）はこのリポジトリの範囲外
 - room URLを知る人は発話・返事を読める／書ける簡易ルール。漏れたら聞き役ページで
   「URLを作り直す」
