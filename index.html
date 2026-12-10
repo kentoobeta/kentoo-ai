@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v3";
+  var APP_VERSION = "v4";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ケントゥAI 聞き役 v3</title>
+<title>ケントゥAI 聞き役 v4</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -52,7 +52,7 @@
 </style>
 </head>
 <body>
-<h1>ケントゥAI 聞き役 v3</h1>
+<h1>ケントゥAI 聞き役 v4</h1>
 <p class="sub">「よねだくん」と呼ぶと会話モード（「ケントゥAI」でもOK）、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でケントゥAIに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -107,7 +107,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=3";
+  location.origin + baseDir + "display.html?room=" + room + "&v=4";
 $("regen").onclick = () => {
   if (!confirm("URLを作り直すと、OBS側のURLも貼り直しになるよ。いい？")) return;
   localStorage.removeItem("kentooai-room"); location.search = "";

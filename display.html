@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v3";
+  var APP_VERSION = "v4";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ケントゥAI 表示 v3</title>
+<title>ケントゥAI 表示 v4</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -106,9 +106,11 @@
 "use strict";
 /* OBSブラウザソース用。rooms/{room}/kentooai/reply を監視し、
    新しい返信が来たら音声を自動再生＋字幕表示する。同じ返信は二度再生しない。
-   監視は SSE（即時）＋2秒ポーリング（OBS内ブラウザでSSEが死ぬ対策。情報テロップの教訓）。
-   ポーリングは ETag 条件付きリクエストで、変化がなければ本文（音声base64含む）を
-   再ダウンロードしない。 */
+   監視は SSE（即時）＋1秒ポーリング（OBS内ブラウザでSSEが死ぬ対策。情報テロップの教訓）。
+   v4: ETag条件付きポーリングが304誤判定で新規返信を取りこぼす疑いがあったため、
+   通常ポーリングはETagを使わず毎回取得する。音声base64（数十〜百数十KB）の
+   再ダウンロードが毎秒発生するが、返信は上書き1件のみで、取りこぼし防止を優先。
+   代わりに「前回と全く同じ本文ならJSONパース前に捨てる」軽量チェックを入れる。 */
 const DATABASE_URL = "https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app";
 const params = new URLSearchParams(location.search);
 const room = params.get("room") || "";
@@ -140,14 +142,19 @@ if (!room) {
   function replyKey(r) {
     return r.id || (r.ts + ":" + (r.text || "").length + ":" + (r.text || "").slice(0, 32));
   }
+  let baselineDone = false;
   function onReply(r) {
     if (!r || typeof r !== "object") return;
     if (!r.audioUrl && !r.audioBase64 && !r.text) return;
     const key = replyKey(r);
     if (seen.has(key)) return;
     seen.add(key);
-    /* ページ読み込み前から置いてあった古い返信は再生しない（OBS再読み込み時の暴発防止） */
-    if (r.ts && r.ts < loadAt - 10000) return;
+    /* ページ読み込み前から置いてあった返信は「初回受信時だけ」再生しない
+       （OBS再読み込み時の暴発防止）。2回目以降に来た新規返信は、時計のずれ等で
+       tsが古く見えても必ず再生する（v3の10秒ルールが正当な返信を落とす疑い対策）。 */
+    const isFirst = !baselineDone;
+    baselineDone = true;
+    if (isFirst && r.ts && r.ts < loadAt - 2000) return;
     queue.push(r);
     playNext();
   }
@@ -181,17 +188,26 @@ if (!room) {
       playNext();
     };
     if (!r.audioUrl && !r.audioBase64) { setTimeout(done, 3000); return; } // 字幕のみ
-    player.onended = done;
-    player.onerror = done;
+    let finished = false;
+    const finish = () => { if (!finished) { finished = true; done(); } };
+    player.onended = finish;
+    player.onerror = finish;
     player.src = audioSrc(r);
+    /* endedが来ないまま固まると後続の返信が全部詰まるので、長さ+5秒で強制終了。
+       durationが取れない場合は30秒で打ち切る。 */
+    player.onloadedmetadata = () => {
+      const d = player.duration;
+      setTimeout(finish, (isFinite(d) && d > 0 ? d * 1000 : 25000) + 5000);
+    };
+    setTimeout(finish, 35000);
     player.play().catch(() => {
       /* 自動再生がブロックされた場合（通常ブラウザでのテスト時）は字幕だけ出して次へ */
-      setTimeout(done, 3000);
+      setTimeout(finish, 3000);
     });
   }
 
   /* ---- SSE購読 ---- */
-  let es = null;
+  let es = null, sseRetryMs = 2000;
   function connectSse() {
     try { if (es) es.close(); } catch (e) {}
     es = new EventSource(replyUrl);
@@ -203,36 +219,46 @@ if (!room) {
     };
     es.addEventListener("put", on);
     es.addEventListener("patch", on);
-    es.onopen = () => poll();
+    es.onopen = () => { sseRetryMs = 2000; poll(); };
+    es.onerror = () => {
+      /* OBS内ブラウザではSSEが黙って死ぬことがある。エラー時は張り直し、
+         その間は1秒ポーリングが受け取りを担う。 */
+      try { es.close(); } catch (e) {}
+      setTimeout(connectSse, sseRetryMs);
+      sseRetryMs = Math.min(sseRetryMs * 2, 15000);
+      poll();
+    };
   }
-  /* ---- ポーリング（ETag条件付き） ---- */
-  let etag = null, pollSeq = 0, pollDoneSeq = 0;
+  /* ---- ポーリング（1秒・ETagなし） ---- */
+  let pollInFlight = false, lastBody = null;
   function poll() {
-    const seq = ++pollSeq;
-    const headers = { "X-Firebase-ETag": "true" };
-    if (etag) headers["If-None-Match"] = etag;
+    if (pollInFlight) return; // 同時実行の競合で新規返信を捨てない
+    pollInFlight = true;
     const ctl = ("AbortController" in window) ? new AbortController() : null;
-    const timer = ctl ? setTimeout(() => ctl.abort(), 5000) : null;
-    fetch(replyUrl, { cache: "no-store", headers,
+    const timer = ctl ? setTimeout(() => ctl.abort(), 4000) : null;
+    fetch(replyUrl, { cache: "no-store",
                       signal: ctl ? ctl.signal : undefined })
       .then(async res => {
-        if (timer) clearTimeout(timer);
-        if (seq < pollDoneSeq) return; // 古い応答で巻き戻さない
-        pollDoneSeq = seq;
-        const newEtag = res.headers.get("ETag");
-        if (newEtag) etag = newEtag;
-        if (res.status === 304) return; // 変化なし
         if (!res.ok) return;
-        onReply(await res.json());
+        const body = await res.text();
+        if (body === lastBody) return; // 変化なし（パース前に捨てる）
+        lastBody = body;
+        try { onReply(JSON.parse(body)); } catch (e) {}
       })
-      .catch(() => { if (timer) clearTimeout(timer); });
+      .catch(() => {})
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+        pollInFlight = false;
+      });
   }
   connectSse();
   poll();
-  setInterval(poll, 2000);
-  setInterval(() => { connectSse(); poll(); }, 20000); // 死んだSSEを張り直す
+  setInterval(poll, 1000);
+  setInterval(() => { connectSse(); poll(); }, 30000); // 死んだSSEを定期的に張り直す
   document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
   window.addEventListener("focus", poll);
+  window.addEventListener("pageshow", poll);
+  window.addEventListener("online", () => { connectSse(); poll(); });
 }
 </script>
 </body>
