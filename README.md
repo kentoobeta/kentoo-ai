@@ -1,0 +1,170 @@
+# ケントゥAI 二人配信ツール（プロトタイプ v1）
+
+OBS配信で「ケントゥAI」と漫才コンビのように掛け合うためのツール。
+Suzukiが声で話しかけると文字になって中継され、Muse側が作った返事（音声＋字幕）が
+OBS画面のアバターから自動再生される。
+
+既存ツール（ライブ字幕 / 情報テロップ / 聞き役まとめ）と同じ方式:
+静的HTML + Firebase RTDB relay（SDK不要、REST/SSE）、per-browser room ID、
+`version.json` による自動更新チェック。公開は GitHub Pages 想定（未公開）。
+
+## 構成
+
+| ファイル | 役割 |
+|---|---|
+| `index.html` | 聞き役ページ。Chrome音声認識でSuzukiの声を文字起こしし、RTDBへ送る |
+| `display.html` | OBSブラウザソース用。返信を監視して音声自動再生＋字幕＋簡易アバター |
+| `version.json` | 自動更新チェック用（index/display の `APP_VERSION` と同期させる） |
+
+中継先: `https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app`
+の `rooms/{room}/kentooai/` 以下。room ID は128bitランダムで聞き役ブラウザの
+localStorage（`kentooai-room`）に保存される。ルールは既存の `rooms/$room` read/write true のまま。
+
+## 使い方
+
+1. 聞き役ページ（`index.html`）を Chrome / Edge で開き、「聞き取りを始める」→マイク許可
+2. ページに表示されるOBS用URL（`display.html?room=...&v=1`）をOBSのブラウザソースに貼る
+   （幅1920・高さ1080。「表示されていないときにソースをシャットダウン」はOFF推奨）
+3. 「ケントゥAI」と呼ぶと会話モード開始。「ケントゥAI、今日何してた？」のように
+   続きを話すとそのまま発話として送られる
+4. 「帰っていいよ」で待機に戻る
+5. 手動ボタンでも会話モードの開始/終了、テスト送信ができる
+
+注意:
+
+- 配信中は聞き役ページを別ウィンドウで一部が見える状態に置く（最小化・裏タブだと
+  音声認識が止まることがある。ほぼ無音の音＋WakeLockのkeepaliveは入れてあるが万能ではない）
+- 返事の声がスピーカーからマイクに入ると自分の声に反応するのでヘッドホン推奨
+- 聞き役ページでは返事の音は鳴らない（回り込み防止）。テキストだけ表示される
+- OBS側で古い版が表示されたら、ブラウザソースの「再読み込み」かURLの `&v=` を上げる
+
+## プロトコル仕様
+
+すべて `rooms/{room}/kentooai/` 以下。
+
+### utterances（聞き役 → Muse）
+
+発話のたびに POST（RTDB push）で1件追加される。キーはRTDB生成のpush ID（時系列順）。
+
+```json
+{
+  "text": "今日何してたの？",
+  "ts": 1765412345678,
+  "kind": "utterance"
+}
+```
+
+- `kind`: `"utterance"`（通常の発話）/ `"wake"`（呼び出し。text は「（呼び出し）」）/
+  `"bye"`（帰っていいよ。text は「（帰っていいよ）」）
+- 待機中の発話は送られない（呼び出し文の続きだけが utterance になる）
+- 処理済みの発話はClaude側で削除するか、最後に処理したpush IDを覚えて差分だけ読む
+
+### state（聞き役 → Muse）
+
+モード変化のたびに PUT で上書き。
+
+```json
+{ "mode": "conversation", "ts": 1765412345678 }
+```
+
+`mode` は `"conversation"`（会話中）/ `"standby"`（待機中）。
+
+### reply（Muse → OBS表示）
+
+返事のたびに PUT で上書き。display側は SSE＋2秒ポーリング（ETag条件付き）で監視し、
+新しい返信を1回だけ再生する（再生中ならキューに積んで順番に再生）。
+
+```json
+{
+  "text": "エアホッケーで君に負けてたよ。修行が足りないね。",
+  "ts": 1765412349999,
+  "audioBase64": "data:audio/mpeg;base64,SUQzBAAAAAAA..."
+}
+```
+
+- `text`: 字幕表示用（音声なしでも字幕だけ3秒表示される）
+- `ts`: ミリ秒epoch。display側の重複再生防止と古い返信の無視に使うので**毎回新しい値**にする
+- 音声は次のどちらか:
+  - `audioBase64`: data URI（`data:audio/mpeg;base64,...`）か、生base64＋任意で `mime`
+    （省略時 `audio/mpeg`）
+  - `audioUrl`: 直接再生できるURL
+- `id`（任意）: 付けると重複判定は id 優先。付けなければ ts＋text で判定
+
+### playback（OBS表示 → Muse、任意参照）
+
+再生開始/終了で PUT される。返事が流れ終わったかを知りたい時に読む。
+
+```json
+{ "playing": true, "replyTs": 1765412349999, "ts": 1765412350000 }
+```
+
+## Muse側が返信を書き込む方法
+
+room ID は聞き役ページのOBS用URL（`display.html?room=XXXX`）の XXXX 部分。
+
+発話を読む（全件。差分管理はClaude側）:
+
+```bash
+ROOM=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+BASE=https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app
+curl -s "$BASE/rooms/$ROOM/kentooai/utterances.json"
+# 処理済みを消す場合:
+curl -s -X DELETE "$BASE/rooms/$ROOM/kentooai/utterances/<pushId>.json"
+```
+
+返事を書く（音声mp3をbase64化して reply.json を作ってから PUT）:
+
+```bash
+python3 - <<'EOF'
+import base64, json, time
+audio = base64.b64encode(open("reply.mp3","rb").read()).decode()
+json.dump({
+    "text": "エアホッケーで君に負けてたよ。修行が足りないね。",
+    "ts": int(time.time()*1000),
+    "audioBase64": "data:audio/mpeg;base64," + audio,
+}, open("reply.json","w"), ensure_ascii=False)
+EOF
+curl -s -X PUT -H "Content-Type: application/json" \
+  --data @reply.json "$BASE/rooms/$ROOM/kentooai/reply.json"
+```
+
+音声サイズの注意:
+
+- base64化で約1.33倍になる。短い返事（数秒）なら数十〜百数十KBで問題ないが、
+  1MBを超えるような音声は避ける（RTDB無料枠のダウンロード10GB/月と、再生開始の遅さ）
+- display側ポーリングはETag条件付きなので、変化がなければ音声本文は再ダウンロードされない。
+  ただしSSE接続時・返信更新時は本文が流れる
+- TTSはモノラル・低ビットレート（例: 64kbps）で十分。長い返事は分割して複数回PUTする
+  （display側がキューで順番に再生する。ただし次のPUTが再生前に来ると前の返信は
+  上書きされて読まれない可能性があるので、playback の終了を待ってから次を書くのが安全）
+
+## ケントゥAIの人格ルール（Suzuki指定、2026-12-11）
+
+- 名前は「ケントゥAI」。Museであることは秘密
+- 男の声、ちょっと憎たらしい感じ。漫才コンビのように掛け合い、コメントにもちゃんと返す
+- **Suzukiのプライベートなことは言わない。仕事と家庭のことは絶対に言わない**
+- 誕生日（6月26日）と血液型は言ってOK
+- 仕事・家庭を聞かれたら、堅く断らず「おじさんのその辺のこと興味あるわけないじゃん…」
+  くらいのノリでかわす
+- 軽い下ネタ（ちんちんの英語など）は言ってよい
+
+## 既知の制約
+
+- **レイテンシ**: 発話確定→Museが読む→返事生成→TTS→PUT→再生、で数秒〜十数秒の間が出る。
+  漫才のテンポとしては遅いので、短いツッコミ中心が現実的
+- 音声認識はChrome/EdgeのWeb Speech API（ja-JP）。認識中、音声はGoogleのサーバーへ
+  送られる（ブラウザ仕様）。「ケントゥAI」の認識表記ゆれ（ケント AI / ケントゥエーアイ等）は
+  正規表現で吸収しているが、拾えない場合は手動ボタンで開始できる
+- Twitchチャット読み取りは未実装（後日）。コメント返信はまだできない
+- Muse側の自動返信ループ（発話を監視して返事を書く仕組み）はこのリポジトリの範囲外
+- room URLを知る人は発話・返事を読める／書ける簡易ルール。漏れたら聞き役ページで
+  「URLを作り直す」
+- display側は読み込み前（10秒以上前）の返信を再生しない（OBS再読み込み時の暴発防止）
+
+## ローカル確認
+
+```bash
+python3 -m http.server 8766 --directory ~/workspace/kentoo-ai
+# http://localhost:8766/ （聞き役）→ OBS用URLを別タブで開く
+# 通常ブラウザでは自動再生がブロックされることがあるので、displayタブを一度クリックする
+```

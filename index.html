@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script>
+/* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
+(function(){
+  var APP_VERSION = "v1";
+  try{
+    fetch("version.json?t=" + Date.now(), {cache:"no-store"})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(j){
+        if(!j || !j.version || j.version === APP_VERSION) return;
+        var key = "autoupdate-tried-" + j.version;
+        if(sessionStorage.getItem(key)) return;
+        sessionStorage.setItem(key, "1");
+        var u = new URL(location.href);
+        if(u.searchParams.get("v") === j.version) return;
+        u.searchParams.set("v", j.version);
+        location.replace(u.toString());
+      }).catch(function(){});
+  }catch(e){}
+})();
+</script>
+<title>ケントゥAI 聞き役 v1</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
+  h1{font-size:22px;margin:0 0 4px}
+  .sub{color:#aa9;font-size:13px;line-height:1.6}
+  button{background:#7c3aed;color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:16px;font-weight:700;cursor:pointer}
+  button.stop{background:#b91c1c}
+  button.sub2{background:#2e1a52;border:2px solid #7c3aed;font-size:14px;padding:9px 16px}
+  .card{background:#221a33;border-radius:14px;padding:16px;margin:14px 0}
+  #mode{font-size:26px;font-weight:800;text-align:center;padding:16px;border-radius:12px;background:#100c18;color:#888}
+  #mode.conversation{color:#4ade80;box-shadow:0 0 0 2px #4ade80 inset}
+  #mode small{display:block;font-size:13px;font-weight:400;color:#aa9;margin-top:6px}
+  #now{font-size:22px;font-weight:800;min-height:34px;background:#000;border-radius:10px;padding:14px;text-align:center;margin-top:12px;word-break:break-word}
+  #reply{font-size:16px;color:#c4b5fd;min-height:24px;text-align:center;margin-top:8px;word-break:break-word}
+  .url{word-break:break-all;background:#100c18;padding:10px;border-radius:8px;font-size:13px}
+  .hint{color:#aa9;font-size:13px;line-height:1.7}
+  #status{margin-left:12px;color:#9f9}
+  #log{list-style:none;margin:0;padding:0;font-size:14px;line-height:1.8;max-height:220px;overflow:auto}
+  #log .t{color:#887;font-size:12px;margin-right:8px}
+  #log .kind{color:#f0abfc;font-size:12px;margin-right:6px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  input[type=text]{flex:1;min-width:200px;padding:11px;border-radius:8px;border:1px solid #443;background:#100c18;color:#eee;font-size:15px}
+</style>
+</head>
+<body>
+<h1>ケントゥAI 聞き役 v1</h1>
+<p class="sub">「ケントゥAI」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でケントゥAIに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
+
+<div class="card">
+  <div class="row">
+    <button id="toggle" type="button">聞き取りを始める</button>
+    <span id="status">停止中</span>
+  </div>
+  <div id="mode" style="margin-top:14px">💤 待機中<small>「ケントゥAI」と呼んでね</small></div>
+  <div id="now"></div>
+  <div id="reply"></div>
+  <div class="row" style="margin-top:14px">
+    <button id="modeBtn" class="sub2" type="button">手動で会話モード開始</button>
+    <input id="testText" type="text" placeholder="テスト送信（会話モード中のみ）">
+    <button id="testBtn" class="sub2" type="button">送信</button>
+  </div>
+</div>
+
+<div class="card">
+  <p class="hint" style="margin-top:0">OBSのブラウザソースに貼るURL（幅1920・高さ1080）。このURLを知る人は返事を聞けるので他人に渡さないこと。</p>
+  <div class="url" id="displayUrl"></div>
+  <p class="hint">配信中はこのページを別ウィンドウで一部が見える状態に置く（最小化・裏タブだと音声認識が止まることがある）。返事の声がスピーカーからマイクに入ると誤反応するので、ヘッドホン推奨。</p>
+  <button id="regen" class="sub2" type="button">URLを作り直す</button>
+</div>
+
+<div class="card">
+  <p class="hint" style="margin-top:0">送信ログ</p>
+  <ul id="log"></ul>
+</div>
+
+<script>
+"use strict";
+/* 中継: 既存ツール（ライブ字幕/情報テロップ）と同じ Firebase RTDB を REST で使う。SDK不要。
+   rooms/{room}/kentooai/utterances に発話を POST（push）、
+   rooms/{room}/kentooai/state にモード、reply は Muse 側が書く（このページは読むだけ）。 */
+const DATABASE_URL = "https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app";
+
+const params = new URLSearchParams(location.search);
+let room = params.get("room") || localStorage.getItem("kentooai-room") || "";
+if (!room) { room = [...crypto.getRandomValues(new Uint8Array(16))].map(b=>b.toString(16).padStart(2,"0")).join(""); }
+localStorage.setItem("kentooai-room", room);
+
+const $ = id => document.getElementById(id);
+const baseDir = location.pathname.replace(/[^/]*$/, "");
+$("displayUrl").textContent =
+  location.origin + baseDir + "display.html?room=" + room + "&v=1";
+$("regen").onclick = () => {
+  if (!confirm("URLを作り直すと、OBS側のURLも貼り直しになるよ。いい？")) return;
+  localStorage.removeItem("kentooai-room"); location.search = "";
+};
+
+/* ---------- バックグラウンド維持対策（ライブ字幕ツールから踏襲） ----------
+   ほぼ無音の音を流し続けて「音声再生中」の扱いにし、WakeLockも併用する。 */
+const KeepAlive = (() => {
+  let ctx = null, osc = null, gain = null, wakeLock = null, wanted = false;
+  async function acquireWakeLock() {
+    try {
+      if (wanted && navigator.wakeLock && !document.hidden && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request("screen");
+        wakeLock.addEventListener("release", () => { wakeLock = null; });
+      }
+    } catch (e) {}
+  }
+  async function start() {
+    wanted = true;
+    try {
+      if (!ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) {
+          ctx = new AC();
+          osc = ctx.createOscillator();
+          gain = ctx.createGain();
+          osc.frequency.value = 30;
+          gain.gain.value = 0.0005; // ほぼ無音（-66dB）
+          osc.connect(gain); gain.connect(ctx.destination);
+          osc.start();
+        }
+      }
+      if (ctx && ctx.state === "suspended") await ctx.resume();
+    } catch (e) {}
+    acquireWakeLock();
+  }
+  function stop() {
+    wanted = false;
+    try { if (osc) osc.stop(); } catch (e) {}
+    try { if (ctx) ctx.close(); } catch (e) {}
+    osc = gain = ctx = null;
+    try { if (wakeLock) wakeLock.release(); } catch (e) {}
+    wakeLock = null;
+  }
+  const revive = () => {
+    if (!wanted) return;
+    if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+    acquireWakeLock();
+  };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) revive(); });
+  window.addEventListener("focus", revive);
+  return { start, stop };
+})();
+
+/* ---------- RTDB ---------- */
+const api = path => `${DATABASE_URL}/rooms/${room}/kentooai/${path}.json`;
+function pushUtterance(text, kind) {
+  const data = { text, ts: Date.now(), kind: kind || "utterance" };
+  fetch(api("utterances"), { method: "POST", body: JSON.stringify(data) })
+    .then(r => { if (!r.ok) throw new Error(r.status); logLine(data); })
+    .catch(() => logLine({ text: "（送信失敗）" + text, ts: data.ts, kind: "error" }));
+}
+function publishState() {
+  fetch(api("state"), { method: "PUT",
+    body: JSON.stringify({ mode: conversation ? "conversation" : "standby", ts: Date.now() }) })
+    .catch(()=>{});
+}
+/* 返事テキストの表示だけ（音は鳴らさない）。SSE購読のみでポーリングしない
+   （reply には音声base64が入るため、繰り返しダウンロードしない）。 */
+(function watchReply() {
+  try {
+    const es = new EventSource(api("reply"));
+    const on = e => {
+      try {
+        const d = JSON.parse(e.data);
+        if (d.data && d.data.text) $("reply").textContent = "ケントゥAI: " + d.data.text;
+      } catch (err) {}
+    };
+    es.addEventListener("put", on);
+    es.addEventListener("patch", on);
+  } catch (e) {}
+})();
+
+function logLine(d) {
+  const li = document.createElement("li");
+  const t = new Date(d.ts).toLocaleTimeString("ja-JP");
+  li.innerHTML = `<span class="t"></span><span class="kind"></span><span class="x"></span>`;
+  li.querySelector(".t").textContent = t;
+  li.querySelector(".kind").textContent = d.kind || "";
+  li.querySelector(".x").textContent = d.text;
+  const log = $("log");
+  log.prepend(li);
+  while (log.children.length > 50) log.lastChild.remove();
+}
+
+/* ---------- モード判定 ----------
+   認識結果の表記ゆれ（ケントゥAI / ケント AI / ケントゥエーアイ等）を吸収する。 */
+let conversation = false;
+const WAKE_RE = /(ケントゥ|ケント|けんとぅ|けんと)\s*(AI|エーアイ|えーあい|アイ)/i;
+const BYE_RE = /(帰って|かえって|帰っ|かえっ)\s*(いい|良い|よい)/;
+function setMode(on, via) {
+  if (conversation === on) return;
+  conversation = on;
+  const el = $("mode");
+  el.className = on ? "conversation" : "";
+  el.innerHTML = on
+    ? "🟢 会話中<small>「帰っていいよ」で待機に戻る</small>"
+    : "💤 待機中<small>「ケントゥAI」と呼んでね</small>";
+  $("modeBtn").textContent = on ? "手動で待機に戻す" : "手動で会話モード開始";
+  publishState();
+  if (via !== "silent") pushUtterance(on ? "（呼び出し）" : "（帰っていいよ）", on ? "wake" : "bye");
+}
+$("modeBtn").onclick = () => setMode(!conversation);
+$("testBtn").onclick = sendTest;
+$("testText").addEventListener("keydown", e => { if (e.key === "Enter") sendTest(); });
+function sendTest() {
+  const text = $("testText").value.trim();
+  if (!text) return;
+  if (!conversation) { $("reply").textContent = "先に会話モードにしてね（手動ボタンでもOK）"; return; }
+  $("testText").value = "";
+  pushUtterance(text, "utterance");
+}
+
+/* 確定した発話の処理。呼び出し文の続き（「ケントゥAI、今日何してた？」）は
+   続き部分をそのまま発話として送る。 */
+function handleFinal(raw) {
+  const text = raw.trim();
+  if (!text) return;
+  if (!conversation) {
+    const m = text.match(WAKE_RE);
+    if (!m) return;
+    setMode(true);
+    const rest = text.slice(m.index + m[0].length).replace(/^[、,。．\s]+/, "").trim();
+    if (rest) pushUtterance(rest, "utterance");
+    return;
+  }
+  if (BYE_RE.test(text)) { setMode(false); return; }
+  pushUtterance(text, "utterance");
+}
+
+/* ---------- 音声認識（ライブ字幕ツールから踏襲） ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, running = false, recActive = false;
+function startRec() {
+  if (!SR) { $("status").textContent = "このブラウザは音声認識に未対応（Chrome/Edgeで開いて）"; return; }
+  rec = new SR(); rec.lang = "ja-JP"; rec.interimResults = true; rec.continuous = true;
+  rec.onresult = e => {
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const r = e.results[i], text = r[0].transcript.trim();
+      if (!text) continue;
+      $("now").textContent = text;
+      if (r.isFinal) handleFinal(text);
+    }
+  };
+  rec.onstart = () => { recActive = true; };
+  rec.onerror = e => {
+    if (e.error === "not-allowed") {
+      running = false; KeepAlive.stop(); updateBtn();
+      $("status").textContent = "マイクが許可されていません";
+    }
+  };
+  rec.onend = () => { recActive = false; if (running) setTimeout(tryStartRec, 300); };
+  tryStartRec();
+}
+function tryStartRec() {
+  if (!rec || recActive) return;
+  try { rec.start(); } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (running) setTimeout(tryStartRec, 500);
+});
+setInterval(() => { if (running && !recActive) tryStartRec(); }, 3000);
+function updateBtn() {
+  $("toggle").textContent = running ? "止める" : "聞き取りを始める";
+  $("toggle").className = running ? "stop" : "";
+  $("status").textContent = running ? "聞き取り中" : "停止中";
+}
+$("toggle").onclick = () => {
+  running = !running; updateBtn();
+  if (running) { KeepAlive.start(); startRec(); publishState(); }
+  else {
+    KeepAlive.stop();
+    if (rec) rec.stop();
+    if (conversation) setMode(false, "silent"), publishState();
+  }
+};
+publishState();
+</script>
+</body>
+</html>
