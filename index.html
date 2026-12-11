@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v9";
+  var APP_VERSION = "v10";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -52,13 +52,14 @@
 </style>
 </head>
 <body>
-<h1>よねだくん 聞き役 v9</h1>
+<h1>よねだくん 聞き役 v10</h1>
 <p class="sub">「よねだくん」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でよねだくんに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
   <div class="row">
     <button id="toggle" type="button">聞き取りを始める</button>
     <span id="status">停止中</span>
+    <span id="watcher" style="color:#999">よねだくん待ち受け：不明</span>
   </div>
   <div id="mode" style="margin-top:14px">💤 待機中<small>「よねだくん」と呼んでね</small></div>
   <div id="now"></div>
@@ -107,7 +108,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=8";
+  location.origin + baseDir + "display.html?room=" + room + "&v=10";
 $("regen").onclick = () => {
   if (!confirm("URLを作り直すと、OBS側のURLも貼り直しになるよ。いい？")) return;
   localStorage.removeItem("kentooai-room"); location.search = "";
@@ -199,6 +200,32 @@ function publishState() {
     body: JSON.stringify({ mode: conversation ? "conversation" : "standby", ts: Date.now() }) })
     .catch(()=>{});
 }
+/* 待ち受けハートビート表示（v10、Suzuki案2026-12-11「止まってるのか分からない」対策）。
+   Muse側 watch.py が10秒ごとに heartbeat {state,ts} を書く。
+   watching=待ち受け中 / thinking=発話を受けて考え中 / replied=返事済みで待ち受け再開待ち。
+   再開待ち・watching が古いままなら「止まってるかも」を赤で出す。聞き役ページだけの表示で、配信画面には出ない。 */
+(function watchHeartbeat() {
+  const el = $("watcher");
+  async function poll() {
+    try {
+      const r = await fetch(api("heartbeat") + "?t=" + Date.now(), { cache: "no-store" });
+      const d = await r.json();
+      if (!d || !d.ts) { el.textContent = "よねだくん待ち受け：不明"; el.style.color = "#999"; return; }
+      const age = Math.round((Date.now() - d.ts) / 1000);
+      if (d.state === "watching" && age <= 25) {
+        el.textContent = "● よねだくん待ち受け中"; el.style.color = "#9f9";
+      } else if (d.state === "thinking") {
+        el.textContent = "● よねだくん考え中（" + age + "秒）"; el.style.color = "#fd6";
+      } else if (d.state === "replied" && age <= 30) {
+        el.textContent = "● 返事済み、待ち受け再開中…"; el.style.color = "#fd6";
+      } else {
+        el.textContent = "● 待ち受け止まってるかも（" + age + "秒更新なし）"; el.style.color = "#f66";
+      }
+    } catch (e) { /* 次回ポーリングで回復 */ }
+  }
+  poll(); setInterval(poll, 5000);
+})();
+
 /* 返事テキストの表示だけ（音は鳴らさない）。SSE購読のみでポーリングしない
    （reply には音声base64が入るため、繰り返しダウンロードしない）。 */
 (function watchReply() {
