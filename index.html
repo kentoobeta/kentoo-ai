@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v15";
+  var APP_VERSION = "v16";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v15</title>
+<title>ベータ 聞き役 v16</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -55,7 +55,7 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v15</h1>
+<h1>ベータ 聞き役 v16</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -74,7 +74,7 @@
   <div id="reply"></div>
   <div class="row" style="margin-top:14px">
     <button id="modeBtn" class="sub2" type="button">手動で会話モード開始</button>
-    <label style="font-size:14px"><input type="checkbox" id="useShared"> 字幕側の認識を使う（字幕と同時使用時はこちら。認識の競合回避）</label>
+    <label style="font-size:14px"><input type="checkbox" id="useShared"> 字幕側の認識を使う（初期ON。字幕・テロップと同時使用時は必ずON。OFFだと認識が競合して字幕とテロップが止まる）</label>
     <input id="testText" type="text" placeholder="テスト送信（会話モード中のみ）">
     <button id="testBtn" class="sub2" type="button">送信</button>
   </div>
@@ -117,7 +117,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=15";
+  location.origin + baseDir + "display.html?room=" + room + "&v=16";
 $("regen").onclick = () => {
   if (!confirm("URLを作り直すと、OBS側のURLも貼り直しになるよ。いい？")) return;
   localStorage.removeItem("kentooai-room"); location.search = "";
@@ -534,7 +534,7 @@ function updateBtn() {
    （2026-12-12初お披露目で発話が届かなかった疑い）。チェックON時は
    自前認識を起動せず、字幕側の確定結果を handleFinal に流す。 */
 const useSharedEl = $("useShared");
-useSharedEl.checked = localStorage.getItem("kentooai-use-shared") === "1";
+useSharedEl.checked = localStorage.getItem("kentooai-use-shared") !== "0"; // 初期ON（2026-12-12: OFFだと字幕とテロップが止まった）
 useSharedEl.onchange = () => {
   localStorage.setItem("kentooai-use-shared", useSharedEl.checked ? "1" : "0");
   if (running) { // 実行中に切り替えたら認識経路を張り替える
@@ -542,12 +542,15 @@ useSharedEl.onchange = () => {
     else startRec();
   }
 };
-let lastSharedFinal = "", lastSharedAt = 0;
+let lastSharedFinal = "", lastSharedAt = 0, lastSharedAnyAt = 0;
 if ("BroadcastChannel" in window) {
   const speechBC = new BroadcastChannel("kentoo-speech");
   speechBC.onmessage = e => {
     const d = e.data;
     if (!running || !useSharedEl.checked || !d || d.type !== "kentoo-speech" || !d.text) return;
+    lastSharedAnyAt = Date.now();
+    if (rec && recActive) rec.stop(); // 字幕側が生きている間は自前認識を止める
+    $("status").textContent = "字幕側の認識で判定中";
     $("now").textContent = d.text;
     if (!d.final) return;
     const now = Date.now();
@@ -556,6 +559,15 @@ if ("BroadcastChannel" in window) {
     handleFinal(d.text);
   };
 }
+/* 字幕側の認識が来ていない時は自前認識で代用し、来始めたら止める。
+   ベータ単体使用でも呼び出しが効くようにするための保険。 */
+setInterval(() => {
+  if (!running || !useSharedEl.checked) return;
+  if (Date.now() - lastSharedAnyAt > 25000 && !recActive) {
+    $("status").textContent = "字幕側の認識待ち（自前認識で代用中）";
+    startRec();
+  }
+}, 5000);
 $("toggle").onclick = () => {
   running = !running; updateBtn();
   if (running) {
