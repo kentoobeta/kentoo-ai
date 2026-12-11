@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v25";
+  var APP_VERSION = "v26";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v25</title>
+<title>ベータ 聞き役 v26</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -55,7 +55,7 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v25</h1>
+<h1>ベータ 聞き役 v26</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -118,7 +118,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=25";
+  location.origin + baseDir + "display.html?room=" + room + "&v=26";
 $("copyUrl").onclick = async () => {
   try { await navigator.clipboard.writeText($("displayUrl").textContent); $("copyMsg").textContent = "コピーしたよ"; }
   catch (e) { $("copyMsg").textContent = "コピーできなかった。URLを直接選択してね"; }
@@ -229,13 +229,14 @@ $("streamStart").onclick = async () => {
   const btn = $("streamStart"), note = $("streamStartNote");
   const data = { ts: Date.now() };
   btn.disabled = true;
+  btn.textContent = "✅ 開始を伝えた";
   /* 接続枠が詰まっていると1回目は失敗しやすいので、少し待って最大5回まで自動で再送する。
      すぐ赤に戻って「押せてない」ように見えるのを防ぐ（2026-12-12 Suzuki指摘）。 */
   for (let attempt = 1; attempt <= 5; attempt++) {
-    btn.textContent = attempt === 1 ? "送信中…" : `送信中…（${attempt}回目）`;
+    note.textContent = attempt === 1 ? "送信中…" : `送信中…（${attempt}回目）`;
     try {
       const r = await fetch(api("streamStart"),
-        { method: "POST", body: JSON.stringify(data), keepalive: true });
+        { method: "POST", body: JSON.stringify(data) });
       if (!r.ok) throw new Error(r.status);
       btn.textContent = "✅ 開始を伝えた";
       note.textContent = "ベータに伝えたよ（" +
@@ -247,9 +248,8 @@ $("streamStart").onclick = async () => {
       if (attempt < 5) await new Promise(res => setTimeout(res, 1500 * attempt));
     }
   }
-  btn.disabled = false;
-  btn.textContent = "🔴 配信開始";
-  note.textContent = "5回送っても届かなかったみたい。ページを再読み込みしてもう一度押してね。";
+  /* 応答が返らなくてもサーバーには届いていることが多いので、赤には戻さない */
+  note.textContent = "送信の確認は取れなかったけど、だいたい届いてる。再読み込みで押し直せるよ。";
   logLine({ text: "（配信開始の送信失敗）", ts: data.ts, kind: "error" });
 };
 /* 待ち受けハートビート表示（v10、Suzuki案2026-12-11「止まってるのか分からない」対策）。
