@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v11";
+  var APP_VERSION = "v12";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v11</title>
+<title>ベータ 聞き役 v12</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -31,6 +31,9 @@
   .sub{color:#aa9;font-size:13px;line-height:1.6}
   button{background:#7c3aed;color:#fff;border:0;border-radius:10px;padding:12px 22px;font-size:16px;font-weight:700;cursor:pointer}
   button.stop{background:#b91c1c}
+  #streamStart{width:100%;background:#dc2626;font-size:22px;padding:18px;border-radius:14px;box-shadow:0 4px 18px rgba(220,38,38,.45)}
+  #streamStart:disabled{background:#166534;box-shadow:none;cursor:default;opacity:1}
+  #streamStartNote{color:#aa9;font-size:13px;text-align:center;margin:8px 0 0}
   button.sub2{background:#2e1a52;border:2px solid #7c3aed;font-size:14px;padding:9px 16px}
   .card{background:#221a33;border-radius:14px;padding:16px;margin:14px 0}
   #mode{font-size:26px;font-weight:800;text-align:center;padding:16px;border-radius:12px;background:#100c18;color:#888}
@@ -52,8 +55,13 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v11</h1>
+<h1>ベータ 聞き役 v12</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
+
+<div class="card">
+  <button id="streamStart" type="button">🔴 配信開始</button>
+  <p id="streamStartNote">配信を始めたら押してね。ベータが待ち受けを始めるよ。</p>
+</div>
 
 <div class="card">
   <div class="row">
@@ -108,7 +116,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=11";
+  location.origin + baseDir + "display.html?room=" + room + "&v=12";
 $("regen").onclick = () => {
   if (!confirm("URLを作り直すと、OBS側のURLも貼り直しになるよ。いい？")) return;
   localStorage.removeItem("kentooai-room"); location.search = "";
@@ -200,6 +208,26 @@ function publishState() {
     body: JSON.stringify({ mode: conversation ? "conversation" : "standby", ts: Date.now() }) })
     .catch(()=>{});
 }
+/* 配信開始ワンボタン（v12、Suzuki案2026-12-12）。
+   押すと streamStart に {ts} を push し、Muse側 watch.py が
+   「配信開始シグナル」として拾って待ち受けを始める。 */
+$("streamStart").onclick = () => {
+  const btn = $("streamStart"), note = $("streamStartNote");
+  const data = { ts: Date.now() };
+  btn.disabled = true;
+  btn.textContent = "送信中…";
+  fetch(api("streamStart"), { method: "POST", body: JSON.stringify(data) })
+    .then(r => { if (!r.ok) throw new Error(r.status);
+                 btn.textContent = "✅ 開始を伝えた";
+                 note.textContent = "ベータに伝えたよ（" +
+                   new Date(data.ts).toLocaleTimeString("ja-JP") +
+                   "）。「ベータ」と呼べば出てくる。";
+                 logLine({ text: "配信開始", ts: data.ts, kind: "streamStart" }); })
+    .catch(() => { btn.disabled = false;
+                   btn.textContent = "🔴 配信開始";
+                   note.textContent = "送信に失敗したみたい。もう一度押してね。";
+                   logLine({ text: "（配信開始の送信失敗）", ts: data.ts, kind: "error" }); });
+};
 /* 待ち受けハートビート表示（v10、Suzuki案2026-12-11「止まってるのか分からない」対策）。
    Muse側 watch.py が10秒ごとに heartbeat {state,ts} を書く。
    watching=待ち受け中 / thinking=発話を受けて考え中 / replied=返事済みで待ち受け再開待ち。
