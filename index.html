@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v17";
+  var APP_VERSION = "v18";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v17</title>
+<title>ベータ 聞き役 v18</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -55,7 +55,7 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v17</h1>
+<h1>ベータ 聞き役 v18</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -118,7 +118,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=17";
+  location.origin + baseDir + "display.html?room=" + room + "&v=18";
 $("copyUrl").onclick = async () => {
   try { await navigator.clipboard.writeText($("displayUrl").textContent); $("copyMsg").textContent = "コピーしたよ"; }
   catch (e) { $("copyMsg").textContent = "コピーできなかった。URLを直接選択してね"; }
@@ -552,6 +552,11 @@ if ("BroadcastChannel" in window) {
   const speechBC = new BroadcastChannel("kentoo-speech");
   speechBC.onmessage = e => {
     const d = e.data;
+    if (running && useSharedEl.checked && d && d.type === "kentoo-speech-heartbeat") {
+      lastSharedAnyAt = Date.now();
+      if (rec && recActive) rec.stop();
+      return;
+    }
     if (!running || !useSharedEl.checked || !d || d.type !== "kentoo-speech" || !d.text) return;
     lastSharedAnyAt = Date.now();
     if (rec && recActive) rec.stop(); // 字幕側が生きている間は自前認識を止める
@@ -568,7 +573,7 @@ if ("BroadcastChannel" in window) {
    ベータ単体使用でも呼び出しが効くようにするための保険。 */
 setInterval(() => {
   if (!running || !useSharedEl.checked) return;
-  if (Date.now() - lastSharedAnyAt > 25000 && !recActive) {
+  if (Date.now() - lastSharedAnyAt > 15000 && !recActive) {
     $("status").textContent = "字幕側の認識待ち（自前認識で代用中）";
     startRec();
   }
@@ -576,7 +581,7 @@ setInterval(() => {
 $("toggle").onclick = () => {
   running = !running; updateBtn();
   if (running) {
-    KeepAlive.start(); publishState();
+    KeepAlive.start(); publishState(); lastSharedAnyAt = Date.now();
     if (useSharedEl.checked) $("status").textContent = "字幕側の認識で判定中";
     else startRec();
   }
