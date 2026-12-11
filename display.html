@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v24";
+  var APP_VERSION = "v25";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 表示 v24</title>
+<title>ベータ 表示 v25</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -617,7 +617,7 @@ if (!room) {
   let workerWake = null;
   try {
     const w = new Worker(URL.createObjectURL(new Blob(
-      ["setInterval(function(){postMessage(1)},150)"], { type: "text/javascript" })));
+      ["setInterval(function(){postMessage(1)},400)"], { type: "text/javascript" })));
     w.onmessage = () => { if (workerWake) { const f = workerWake; workerWake = null; f(); } };
   } catch (e) {}
   function briefWait() {
@@ -625,7 +625,7 @@ if (!room) {
       let done = false;
       const finish = () => { if (!done) { done = true; workerWake = null; res(); } };
       workerWake = finish;
-      setTimeout(finish, 150);
+      setTimeout(finish, 400);
     });
   }
   (async () => {
