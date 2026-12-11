@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v8";
+  var APP_VERSION = "v9";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>よねだくん 表示 v8</title>
+<title>よねだくん 表示 v9</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -75,8 +75,11 @@
   #spinnerWrap{position:absolute;left:50%;top:-178px;transform:translateX(-50%) translateY(8px);
              text-align:center;opacity:0;visibility:hidden;
              transition:opacity .25s,transform .25s,visibility .25s;pointer-events:none}
-  #avatarWrap.thinking #spinnerWrap{opacity:1;visibility:visible;
+  #avatarWrap.thinking #spinnerWrap,#avatarWrap.working #spinnerWrap{opacity:1;visibility:visible;
              transform:translateX(-50%) translateY(0)}
+  /* 作業中（v9）: 調べ物等で返事が遅くなる時、考え中と区別して出す */
+  #avatarWrap.working #thinkingLabel{background:rgba(120,53,15,.95);border-color:#ffd76a;
+             box-shadow:0 0 30px rgba(255,215,106,.85)}
   #spinner{width:96px;height:96px;margin:0 auto;border-radius:50%;
              border:14px solid rgba(233,213,255,.35);
              border-top-color:#fff;border-right-color:#c084fc;
@@ -132,7 +135,7 @@
     pointer-events:none;z-index:6}
   #avatarWrap.celebrate #eventBanner{opacity:1;visibility:visible;
     transform:translateX(-50%) scale(1)}
-  #avatarWrap.celebrate.thinking #spinnerWrap{opacity:0;visibility:hidden}
+  #avatarWrap.celebrate.thinking #spinnerWrap,#avatarWrap.celebrate.working #spinnerWrap{opacity:0;visibility:hidden}
   /* 紙吹雪・キラキラ（JSが生成して落とす） */
   #confetti{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:5}
   .confettiPiece{position:absolute;top:-40px;border-radius:3px;opacity:0;
@@ -208,6 +211,7 @@ if (!room) {
   const replyUrl = `${DATABASE_URL}/rooms/${room}/kentooai/reply.json`;
   const playbackUrl = `${DATABASE_URL}/rooms/${room}/kentooai/playback.json`;
   const stateUrl = `${DATABASE_URL}/rooms/${room}/kentooai/state.json`;
+  const statusUrl = `${DATABASE_URL}/rooms/${room}/kentooai/status.json`;
 
   /* ---- 姿の出し入れ（v7） ----
      state mode=conversation でフェードイン、standby でフェードアウト。
@@ -227,10 +231,11 @@ if (!room) {
     if (mode !== "standby") return;
     if (playing || queue.length) return; // 再生終了時に再度呼ばれる
     if (celebrating || celebrationQueue.length) return; // 喜び終了時に再度呼ばれる
+    if (working) return; // 作業中表示の間は消さない（v9）
     cancelHide();
     hideDelayTimer = setTimeout(() => {
       hideDelayTimer = null;
-      if (mode === "standby" && !playing && !queue.length &&
+      if (mode === "standby" && !playing && !queue.length && !working &&
           !celebrating && !celebrationQueue.length) {
         clearThinking();
         setPresent(false);
@@ -287,6 +292,67 @@ if (!room) {
   setInterval(pollState, 1000);
   setInterval(connectStateSse, 60000);
 
+  /* ---- 作業中表示（v9、Suzuki案 2026-12-11） ----
+     Museが調べ物等の作業でレスポンスが悪くなる時、kentooai/status に
+     {label:"作業中…", ts, until} を書くと、考え中の代わりにその文字を出す。
+     返事の再生開始・until経過・status削除で消える。古いstatus（3分超）は無視。 */
+  let working = false;
+  let workTimer = null;
+  function clearWorking() {
+    working = false;
+    $("avatarWrap").classList.remove("working");
+    if (workTimer) { clearTimeout(workTimer); workTimer = null; }
+    if (!$("avatarWrap").classList.contains("thinking"))
+      $("thinkingLabel").textContent = "考え中…";
+    maybeHide(2200);
+  }
+  function onStatus(st) {
+    if (!st || typeof st !== "object" || !st.label) { if (working) clearWorking(); return; }
+    const now = Date.now();
+    const until = Number(st.until) || (Number(st.ts) || now) + 180000;
+    if (until <= now || (st.ts && now - st.ts > 180000)) { if (working) clearWorking(); return; }
+    working = true;
+    cancelHide();
+    setPresent(true);
+    $("thinkingLabel").textContent = String(st.label).slice(0, 24);
+    $("avatarWrap").classList.add("working");
+    if (workTimer) clearTimeout(workTimer);
+    workTimer = setTimeout(clearWorking, Math.min(until - now, 180000));
+  }
+  let statusPollInFlight = false;
+  function pollStatus() {
+    if (statusPollInFlight) return;
+    statusPollInFlight = true;
+    fetch(statusUrl, { cache: "no-store" })
+      .then(res => res.ok ? res.json() : null)
+      .then(onStatus)
+      .catch(() => {})
+      .finally(() => { statusPollInFlight = false; });
+  }
+  let statusEs = null;
+  function connectStatusSse() {
+    try { if (statusEs) statusEs.close(); } catch (e) {}
+    statusEs = new EventSource(statusUrl);
+    const on = e => {
+      try {
+        const d = JSON.parse(e.data);
+        if (d.path === "/") onStatus(d.data);
+        else pollStatus();
+      } catch (err) {}
+    };
+    statusEs.addEventListener("put", on);
+    statusEs.addEventListener("patch", on);
+    statusEs.onerror = () => {
+      try { statusEs.close(); } catch (e) {}
+      setTimeout(connectStatusSse, 3000);
+      pollStatus();
+    };
+  }
+  pollStatus();
+  connectStatusSse();
+  setInterval(pollStatus, 1000);
+  setInterval(connectStatusSse, 60000);
+
   /* 接続バッジは数秒だけ（OBSで読み込み確認用） */
   $("badge").className = "show";
   setTimeout(() => { $("badge").className = ""; }, 6000);
@@ -341,6 +407,7 @@ if (!room) {
     playing = true;
     const wrap = $("avatarWrap"), sub = $("subtitle"), player = $("player");
     clearThinking(); // 返事の再生開始で考え中表示を消す
+    if (working) clearWorking(); // 作業中表示も消す（v9）
     wrap.classList.remove("idle");
     wrap.classList.add("speaking");
     if (hideTimer) { clearTimeout(hideTimer); hideTimer = null; }
@@ -386,6 +453,8 @@ if (!room) {
      初回読み込み時に既にあった発話/コメントでは光らせない（baseline）。 */
   let thinkTimer = null;
   function setThinking() {
+    if (working) return; // 作業中表示を優先（v9）
+    $("thinkingLabel").textContent = "考え中…";
     $("avatarWrap").classList.add("thinking");
     if (thinkTimer) clearTimeout(thinkTimer);
     thinkTimer = setTimeout(clearThinking, 60000);

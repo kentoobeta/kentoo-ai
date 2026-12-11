@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v8";
+  var APP_VERSION = "v9";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>よねだくん 聞き役 v8</title>
+<title>よねだくん 聞き役 v9</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -52,7 +52,7 @@
 </style>
 </head>
 <body>
-<h1>よねだくん 聞き役 v8</h1>
+<h1>よねだくん 聞き役 v9</h1>
 <p class="sub">「よねだくん」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でよねだくんに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -178,7 +178,7 @@ function pushComment(user, text) {
     .catch(() => logLine({ text: "（コメント送信失敗）" + user + ": " + text,
                            ts: data.ts, kind: "error" }));
 }
-/* サブスク/ビッツイベント（v8）。会話モードでなくても必ず送る。 */
+/* サブスク/ビッツイベント（v9）。会話モードでなくても必ず送る。 */
 function pushEvent(ev) {
   const data = Object.assign({}, ev, { ts: Date.now() });
   const label = data.type === "bits"
@@ -273,7 +273,7 @@ function handleFinal(raw) {
 }
 
 
-/* ---------- Twitch IRC行の解析（v8: サブスク/ビッツ） ----------
+/* ---------- Twitch IRC行の解析（v9: サブスク/ビッツ） ----------
    CAP REQ :twitch.tv/tags twitch.tv/commands 済みなので、
    PRIVMSG の tags に bits=N、USERNOTICE の tags に msg-id 等が付いてくる。 */
 /* IRCタグのエスケープを戻す（\s=空白、\:=;、\\=\、\r、\n） */
@@ -340,7 +340,7 @@ function parseTwitchLine(line) {
 
 /* ---------- Twitchチャット読み取り（匿名IRC WebSocket） ----------
    ログイン不要の justinfan 匿名接続。コメントは会話モード中のみ comments へ push し、
-   待機中は送らない。サブスク/ビッツ（events）は待機中でも必ず送る（v8）。
+   待機中は送らない。サブスク/ビッツ（events）は待機中でも必ず送る（v9）。
    切断時は自動再接続（指数バックオフ）。 */
 const TwitchChat = (() => {
   let ws = null, channel = "", generation = 0, retryMs = 3000, retryTimer = null;
@@ -377,7 +377,7 @@ const TwitchChat = (() => {
         seenEventIds.add(ev.id);
         if (seenEventIds.size > 500) seenEventIds.clear();
       }
-      pushEvent(ev); // 待機中でも送る（v8）
+      pushEvent(ev); // 待機中でも送る（v9）
       return;
     }
     const { user, text } = parsed.comment;
