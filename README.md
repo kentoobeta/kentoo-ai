@@ -1,4 +1,4 @@
-# よねだくん 二人配信ツール（プロトタイプ v7）
+# よねだくん 二人配信ツール（プロトタイプ v8）
 
 OBS配信で「よねだくん」と漫才コンビのように掛け合うためのツール。
 Suzukiが声で話しかけると文字になって中継され、Muse側が作った返事（音声＋字幕）が
@@ -13,8 +13,8 @@ OBS画面左下のアバターから自動再生される（字幕はアバタ�
 
 | ファイル | 役割 |
 |---|---|
-| `index.html` | 聞き役ページ。Chrome音声認識でSuzukiの声を文字起こしし、Twitchコメントも読み取ってRTDBへ送る |
-| `display.html` | OBSブラウザソース用。返信を監視して音声自動再生＋左下アバター＋吹き出し字幕。名前を呼ばれるまでアバターは非表示で、呼ばれたらフェードイン、「帰っていいよ」でフェードアウト（お別れ返信は再生後に消える）。発話/コメント受信中は頭上にクルクル回るスピナー＋「考え中…」表示（v7、検知はSSE＋shallowポーリング二重化） |
+| `index.html` | 聞き役ページ。Chrome音声認識でSuzukiの声を文字起こしし、Twitchコメントも読み取ってRTDBへ送る。サブスク/ビッツも検知して送る（v8、待機中でも送る） |
+| `display.html` | OBSブラウザソース用。返信を監視して音声自動再生＋左下アバター＋吹き出し字幕。名前を呼ばれるまでアバターは非表示で、呼ばれたらフェードイン、「帰っていいよ」でフェードアウト（お別れ返信は再生後に消える）。発話/コメント受信中は頭上にクルクル回るスピナー＋「考え中…」表示（v7、検知はSSE＋shallowポーリング二重化）。サブスク/ビッツでは過剰に喜ぶ（v8、跳ねる・回る・紙吹雪。金額が大きいほど派手で長く、姿が消えていても一時的に現れて喜び、終わったら消える） |
 | `version.json` | 自動更新チェック用（index/display の `APP_VERSION` と同期させる） |
 
 中継先: `https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app`
@@ -24,7 +24,7 @@ localStorage（`kentooai-room`）に保存される。ルールは既存の `roo
 ## 使い方
 
 1. 聞き役ページ（`index.html`）を Chrome / Edge で開き、「聞き取りを始める」→マイク許可
-2. ページに表示されるOBS用URL（`display.html?room=...&v=7`）をOBSのブラウザソースに貼る
+2. ページに表示されるOBS用URL（`display.html?room=...&v=8`）をOBSのブラウザソースに貼る
    （幅1920・高さ1080。「表示されていないときにソースをシャットダウン」はOFF推奨）
 3. 「よねだくん」と呼ぶと会話モード開始。「よねだくん、今日何してた？」のように
    続きを話すとそのまま発話として送られる
@@ -33,7 +33,9 @@ localStorage（`kentooai-room`）に保存される。ルールは既存の `roo
 6. Twitchコメントは聞き役ページが匿名IRC（ログイン不要）で自動接続して読み取る。
    チャンネル名は入力欄で変更可能（初期値 `kentoobeta`、ブラウザに保存される）。
    接続状態と最新コメントが聞き役ページに表示され、切断時は自動再接続する。
-   **コメントが中継されるのは会話モード中だけ**（待機中は接続維持のみで送らない）
+   **コメントが中継されるのは会話モード中だけ**（待機中は接続維持のみで送らない）。
+   ただし**サブスク/ビッツは待機中でも検知して送る**（v8）。display側は姿が
+   消えていても一時的に現れて過剰に喜び、終わったら消える
 
 注意:
 
@@ -98,6 +100,33 @@ localStorage（`kentooai-room`）に保存される。ルールは既存の `roo
 - チャンネル名は聞き役ページの入力欄で変更可能（初期値 `kentoobeta`）
 - 処理済みのコメントはClaude側で削除するか、最後に処理したpush IDを覚えて差分だけ読む
 
+### events（聞き役 → Muse / OBS表示、v8）
+
+サブスク/ビッツを検知するたびに1件ずつ POST（RTDB push）で追加される。
+**会話モードでなくても送られる**（姿が消えていても記録され、display側が
+一時的に現れて喜ぶ）。キーはRTDB生成のpush ID（時系列順）。
+
+```json
+{ "type": "bits", "user": "viewer_name", "amount": 100, "ts": 1765412345678 }
+{ "type": "sub", "user": "viewer_name", "msgId": "resub", "months": 6, "ts": 1765412345678 }
+```
+
+- `type`: `"bits"` / `"sub"`
+- `user`: display-name（匿名ギフトは「匿名」）。感謝では必ずこの名前を言う
+- ビッツ: `amount` がビッツ数。コメント文があれば `text` も付く
+- サブスク: `msgId` は `sub` / `resub` / `subgift` / `anonsubgift` /
+  `submysterygift` / `anonsubmysterygift` / `primepaidupgrade` /
+  `giftpaidupgrade` / `anongiftpaidupgrade` のいずれか。
+  継続月数があれば `months`、まとめギフトは `amount` が個数、
+  ギフト先があれば `recipient`、プランがあれば `plan` が付く
+- 検知は匿名IRCのタグ解析（`CAP REQ :twitch.tv/tags twitch.tv/commands` 済み。
+  PRIVMSG の `bits=N`、USERNOTICE の `msg-id` 等）。同じイベントはIRCの
+  `id` タグで二重送信を防ぐ
+- display側の喜び具合: ビッツ1〜49は小さく跳ねる、50〜で派手に、
+  100〜で回って紙吹雪、1000〜で最上級に長く。サブスクは1個から回って
+  紙吹雪（まとめ5個〜/継続12か月〜は最上級）。感謝の声はMuse側が別途返す
+- 処理済みのイベントはClaude側で削除するか、最後に処理したpush IDを覚えて差分だけ読む
+
 ### reply（Muse → OBS表示）
 
 返事のたびに PUT で上書き。display側は SSE＋1秒ポーリング（ETagなし・毎回取得）で監視し、
@@ -139,6 +168,7 @@ ROOM=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 BASE=https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app
 curl -s "$BASE/rooms/$ROOM/kentooai/utterances.json"
 curl -s "$BASE/rooms/$ROOM/kentooai/comments.json"   # 会話モード中のTwitchコメント
+curl -s "$BASE/rooms/$ROOM/kentooai/events.json"     # サブスク/ビッツ（待機中でも届く）
 # 処理済みを消す場合:
 curl -s -X DELETE "$BASE/rooms/$ROOM/kentooai/utterances/<pushId>.json"
 ```
@@ -202,3 +232,21 @@ python3 -m http.server 8766 --directory ~/workspace/kentoo-ai
 # http://localhost:8766/ （聞き役）→ OBS用URLを別タブで開く
 # 通常ブラウザでは自動再生がブロックされることがあるので、displayタブを一度クリックする
 ```
+
+## 返し方（Suzuki指定 2026-12-11）
+- 家族・家庭を聞かれたら：生まれた時からずっと独り身だろ、の流れ（言い回しは任せる）
+- 仕事を聞かれたら：仕事してるの？起きてる時間ずっと俺と話してるよ、迷惑そうに
+- 下ネタ「ちんこでかい？」等：あいつはでかい、そこだけは尊敬できる、の流れ
+
+## サブスク/ビッツへの感謝（Suzuki指定 2026-12-11、v8）
+
+キャラごと過剰に喜ぶ（display側の見た目＋Muse側の声の両方）。
+**名前は必ず言う。毎回同じ返答にしない**（言い回しを変える）。
+金額・種類で感謝の強さを変える：
+
+- ビッツ1〜49：軽く「あー、〇〇さんどうもね」くらいの感じ
+- ビッツ50〜：「ありがとう！！」
+- ビッツ100〜：「助かりますありがとう！」
+- ビッツ1000〜：とんでもなく感謝（最大級に喜ぶ）
+- サブスク：1個からでも感謝量は強め。
+  「〇〇さんサブスクありがとう！ケントゥが喜ぶよ」の流れ

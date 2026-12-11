@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v7";
+  var APP_VERSION = "v8";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>よねだくん 表示 v7</title>
+<title>よねだくん 表示 v8</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -89,6 +89,60 @@
              color:#fff;font-size:34px;font-weight:900;letter-spacing:.06em;
              text-shadow:2px 2px 0 rgba(0,0,0,.45);
              box-shadow:0 0 30px rgba(168,85,247,.85)}
+  /* ---- サブスク/ビッツで過剰に喜ぶ（v8） ----
+     金額・種類で celebrate-1〜4。大きいほど大きく跳ねて回り、紙吹雪も増えて長く続く。
+     姿が消えている時でもイベント時は一時的に現れ、終わったら消える（JS側）。
+     感謝の声はMuse側が別途返すので、ここは見た目のみ。 */
+  #avatarWrap.celebrate #avatar{animation:celebrateJump .45s ease-in-out infinite}
+  #avatarWrap.celebrate-2 #avatar{animation-duration:.4s}
+  #avatarWrap.celebrate-3 #avatar{animation:celebrateSpin .7s ease-in-out infinite}
+  #avatarWrap.celebrate-4 #avatar{animation:celebrateSpin .55s ease-in-out infinite}
+  @keyframes celebrateJump{
+    0%,100%{transform:translateY(0) scale(1.06) rotate(-4deg)}
+    50%{transform:translateY(-46px) scale(1.12) rotate(4deg)}}
+  @keyframes celebrateSpin{
+    0%{transform:translateY(0) scale(1.1) rotate(0deg)}
+    25%{transform:translateY(-64px) scale(1.18) rotate(10deg)}
+    50%{transform:translateY(0) scale(1.12) rotate(0deg)}
+    75%{transform:translateY(-64px) scale(1.18) rotate(-10deg)}
+    100%{transform:translateY(0) scale(1.1) rotate(0deg)}}
+  #avatarWrap.celebrate .head{border-color:#ffd76a;
+    box-shadow:0 0 44px rgba(255,215,106,.9),0 10px 34px rgba(0,0,0,.45)}
+  #avatarWrap.celebrate-3 .head,#avatarWrap.celebrate-4 .head{
+    animation:rainbowGlow 1s linear infinite}
+  @keyframes rainbowGlow{
+    0%{border-color:#ffd76a;box-shadow:0 0 54px rgba(255,215,106,.95)}
+    33%{border-color:#f0abfc;box-shadow:0 0 54px rgba(240,171,252,.95)}
+    66%{border-color:#00e5ff;box-shadow:0 0 54px rgba(0,229,255,.95)}
+    100%{border-color:#ffd76a;box-shadow:0 0 54px rgba(255,215,106,.95)}}
+  #avatarWrap.celebrate .antenna::after{background:#ffd76a;
+    box-shadow:0 0 34px #ffd76a;animation:antennaPulse .3s ease-in-out infinite alternate}
+  @keyframes antennaPulse{from{transform:scale(1)}to{transform:scale(1.45)}}
+  #avatarWrap.celebrate .eye{animation:happyEyes .45s ease-in-out infinite}
+  @keyframes happyEyes{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(.18)}}
+  #avatarWrap.celebrate .mouth{height:40px;margin-top:-10px;border-radius:0 0 999px 999px}
+  #avatarWrap.celebrate #namePlate{background:#d97706;box-shadow:0 0 26px rgba(255,215,106,.9)}
+  /* イベント名バナー（誰の何か。感謝の言葉そのものは声で返す） */
+  #eventBanner{position:absolute;left:50%;top:-128px;transform:translateX(-50%) scale(.8);
+    width:max-content;max-width:720px;padding:14px 34px;border-radius:999px;
+    background:rgba(120,53,15,.94);border:4px solid #ffd76a;color:#fff;
+    font-size:38px;font-weight:900;white-space:nowrap;
+    text-shadow:2px 2px 0 rgba(0,0,0,.45);box-shadow:0 0 36px rgba(255,215,106,.8);
+    opacity:0;visibility:hidden;transition:opacity .2s,transform .2s,visibility .2s;
+    pointer-events:none;z-index:6}
+  #avatarWrap.celebrate #eventBanner{opacity:1;visibility:visible;
+    transform:translateX(-50%) scale(1)}
+  #avatarWrap.celebrate.thinking #spinnerWrap{opacity:0;visibility:hidden}
+  /* 紙吹雪・キラキラ（JSが生成して落とす） */
+  #confetti{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:5}
+  .confettiPiece{position:absolute;top:-40px;border-radius:3px;opacity:0;
+    animation:confettiFall linear forwards}
+  .confettiPiece.star{background:transparent !important;color:#ffd76a;
+    text-shadow:0 0 12px #ffd76a;line-height:1}
+  @keyframes confettiFall{
+    0%{opacity:0;transform:translate(0,-40px) rotate(0deg)}
+    8%{opacity:1}
+    100%{opacity:.9;transform:translate(var(--drift,0px),112vh) rotate(var(--spin,540deg))}}
   /* ---- 字幕（アバター右側の吹き出し） ---- */
   #subtitle{position:fixed;left:320px;bottom:120px;max-width:980px;
             padding:26px 34px;text-align:left;
@@ -115,7 +169,9 @@
 </head>
 <body>
 <div id="badge">● よねだくん接続OK</div>
+<div id="confetti"></div>
 <div id="avatarWrap" class="idle">
+  <div id="eventBanner"></div>
   <div id="spinnerWrap"><div id="spinner"></div><div id="thinkingLabel">考え中…</div></div>
   <div id="avatar">
     <div class="antenna"></div>
@@ -159,6 +215,8 @@ if (!room) {
      再生中/キューありの間は表示維持し、再生終了後に消える。 */
   let mode = null;            // "conversation" | "standby" | null(未取得)
   let hideDelayTimer = null;
+  let celebrating = false;    // サブスク/ビッツで喜び中（v8）。喜び中は消えない
+  const celebrationQueue = [];
   function setPresent(on) {
     document.body.classList.toggle("present", !!on);
   }
@@ -168,10 +226,12 @@ if (!room) {
   function maybeHide(delayMs) {
     if (mode !== "standby") return;
     if (playing || queue.length) return; // 再生終了時に再度呼ばれる
+    if (celebrating || celebrationQueue.length) return; // 喜び終了時に再度呼ばれる
     cancelHide();
     hideDelayTimer = setTimeout(() => {
       hideDelayTimer = null;
-      if (mode === "standby" && !playing && !queue.length) {
+      if (mode === "standby" && !playing && !queue.length &&
+          !celebrating && !celebrationQueue.length) {
         clearThinking();
         setPresent(false);
       }
@@ -187,7 +247,8 @@ if (!room) {
     } else if (mode === "standby") {
       /* 初回読み込み時 standby なら非表示のまま。会話中からの移行は
          お別れ返信を待つため少し遅らせて消す。 */
-      if (prev === null && !playing && !queue.length) setPresent(false);
+      if (prev === null && !playing && !queue.length &&
+          !celebrating && !celebrationQueue.length) setPresent(false);
       else maybeHide(5000);
     }
   }
@@ -406,6 +467,164 @@ if (!room) {
   thinkSources.forEach(src => { pollThinkingSource(src); connectThinkSse(src); });
   setInterval(pollThinking, 500); // 話しかけた直後にすぐ出す
   setInterval(() => thinkSources.forEach(connectThinkSse), 60000); // 死んだSSEを張り直す
+
+  /* ---- サブスク/ビッツで過剰に喜ぶ（v8） ----
+     kentooai/events を監視し、新規イベントで跳ねる・回る・紙吹雪。
+     金額が大きいほど派手で長く。姿が消えている時でも一時的に現れ、
+     喜び終わったら（standbyなら）消える。感謝の声はMuse側が別途返す。
+     監視は考え中検知と同じく SSE＋shallowポーリング二重化。
+     読み込み前からあったイベントでは喜ばない（baseline）。 */
+  const eventsUrl = `${DATABASE_URL}/rooms/${room}/kentooai/events.json`;
+  const seenEventKeys = new Set();
+  let eventsBaselineDone = false;
+  function celebrationLevel(ev) {
+    if (ev.type === "bits") {
+      const n = Number(ev.amount) || 0;
+      return n >= 1000 ? 4 : n >= 100 ? 3 : n >= 50 ? 2 : 1;
+    }
+    /* サブスクは1個から感謝量強め。まとめギフト・長期継続は最上級 */
+    if ((Number(ev.amount) || 0) >= 5 || (Number(ev.months) || 0) >= 12) return 4;
+    return 3;
+  }
+  function eventBannerText(ev) {
+    if (ev.type === "bits") return `${ev.user || "誰か"}さん ${ev.amount}ビッツ！`;
+    let s = `${ev.user || "誰か"}さん サブスク！`;
+    if (ev.recipient) s += ` → ${ev.recipient}さん`;
+    if ((Number(ev.amount) || 0) > 1) s += ` ×${ev.amount}`;
+    return s;
+  }
+  const CONFETTI_COLORS = ["#ffd76a", "#f0abfc", "#00e5ff", "#4ade80",
+                           "#fb7185", "#c084fc", "#fff"];
+  function spawnConfetti(level) {
+    const box = $("confetti");
+    const counts = [0, 14, 34, 70, 130][level];
+    /* 小さい金額はアバター周辺だけ、大きい金額は画面全体に降らせる */
+    const spread = [0, 420, 760, 1300, 1920][level];
+    for (let i = 0; i < counts; i++) {
+      const p = document.createElement("div");
+      const isStar = Math.random() < 0.22;
+      p.className = "confettiPiece" + (isStar ? " star" : "");
+      const size = 10 + Math.random() * (level >= 3 ? 22 : 14);
+      p.style.left = (Math.random() * spread) + "px";
+      p.style.width = size + "px";
+      p.style.height = (isStar ? size : size * (0.4 + Math.random() * 0.8)) + "px";
+      p.style.background = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+      p.style.setProperty("--drift", (Math.random() * 360 - 180) + "px");
+      p.style.setProperty("--spin", (360 + Math.random() * 720) + "deg");
+      p.style.animationDuration = (1.6 + Math.random() * 1.8) + "s";
+      p.style.animationDelay = (Math.random() * (level >= 3 ? 1.4 : 0.5)) + "s";
+      if (isStar) { p.textContent = "★"; p.style.fontSize = size + "px"; }
+      box.appendChild(p);
+      setTimeout(() => p.remove(), 6000);
+    }
+  }
+  function celebrateNext() {
+    if (celebrating || !celebrationQueue.length) return;
+    const ev = celebrationQueue.shift();
+    celebrating = true;
+    const level = celebrationLevel(ev);
+    const wrap = $("avatarWrap");
+    cancelHide();
+    setPresent(true); // 消えていても一時的に現れる
+    clearThinking();
+    wrap.classList.remove("idle", "celebrate-1", "celebrate-2",
+                          "celebrate-3", "celebrate-4");
+    wrap.classList.add("celebrate", "celebrate-" + level);
+    $("eventBanner").textContent = eventBannerText(ev);
+    spawnConfetti(level);
+    if (level >= 3) setTimeout(() => { if (celebrating) spawnConfetti(level); }, 1200);
+    const duration = [0, 2400, 3400, 4800, 6800][level];
+    setTimeout(() => {
+      celebrating = false;
+      wrap.classList.remove("celebrate", "celebrate-1", "celebrate-2",
+                            "celebrate-3", "celebrate-4");
+      if (!playing) wrap.classList.add("idle");
+      celebrateNext();
+      maybeHide(900); // standbyなら喜び終わりにフェードアウト
+    }, duration);
+  }
+  function onEvent(key, ev) {
+    if (!key || seenEventKeys.has(key)) return;
+    seenEventKeys.add(key);
+    if (!ev || typeof ev !== "object") return;
+    if (ev.type !== "bits" && ev.type !== "sub") return;
+    celebrationQueue.push(ev);
+    celebrateNext();
+  }
+  function noteEventKeys(keys, celebrateNew) {
+    const fresh = keys.filter(k => !seenEventKeys.has(k));
+    if (!eventsBaselineDone) {
+      /* 初回取得分はbaselineとして覚えるだけ（OBS再読み込み時の暴発防止） */
+      keys.forEach(k => seenEventKeys.add(k));
+      eventsBaselineDone = true;
+      return;
+    }
+    if (!celebrateNew) { fresh.forEach(k => seenEventKeys.add(k)); return; }
+    /* 新規キーの中身を1件ずつ取得して喜ぶ。取得失敗時はseenから外して再試行 */
+    fresh.sort().forEach(k => {
+      seenEventKeys.add(k); // 先に確保してSSE/ポーリングの二重処理を防ぐ
+      fetch(`${DATABASE_URL}/rooms/${room}/kentooai/events/${k}.json`,
+            { cache: "no-store" })
+        .then(res => { if (!res.ok) throw new Error(res.status); return res.json(); })
+        .then(ev => { seenEventKeys.delete(k); onEvent(k, ev); })
+        .catch(() => { seenEventKeys.delete(k); });
+    });
+  }
+  let eventsPollInFlightSince = 0;
+  function pollEvents() {
+    const now = Date.now();
+    if (eventsPollInFlightSince && now - eventsPollInFlightSince < 5000) return;
+    eventsPollInFlightSince = now;
+    fetch(eventsUrl + "?shallow=true", { cache: "no-store" })
+      .then(res => { if (!res.ok) throw new Error(res.status); return res.json(); })
+      .then(data => {
+        const keys = (data && typeof data === "object") ? Object.keys(data) : [];
+        noteEventKeys(keys, true);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (eventsPollInFlightSince === now) eventsPollInFlightSince = 0;
+      });
+  }
+  let eventsEs = null, eventsSseBaselineDone = false;
+  function connectEventsSse() {
+    try { if (eventsEs) eventsEs.close(); } catch (e) {}
+    eventsSseBaselineDone = false;
+    eventsEs = new EventSource(eventsUrl);
+    const on = e => {
+      let d = null;
+      try { d = JSON.parse(e.data); } catch (err) { return; }
+      if (!eventsSseBaselineDone) {
+        eventsSseBaselineDone = true;
+        if (d && d.path === "/" && d.data && typeof d.data === "object") {
+          noteEventKeys(Object.keys(d.data), false);
+        } else if (!eventsBaselineDone) {
+          pollEvents(); // 空だった場合もbaselineを確定させる
+        }
+        return;
+      }
+      if (!d || d.data == null) return;
+      if (d.path && d.path !== "/") {
+        /* path "/-Pxxxx" の新規push。中身がそのまま入っている */
+        const k = d.path.replace(/^\//, "").split("/")[0];
+        if (k && d.data && typeof d.data === "object" && d.data.type) onEvent(k, d.data);
+        else if (k) noteEventKeys([k], true);
+      } else if (d.data && typeof d.data === "object") {
+        noteEventKeys(Object.keys(d.data), true);
+      }
+    };
+    eventsEs.addEventListener("put", on);
+    eventsEs.addEventListener("patch", on);
+    eventsEs.onerror = () => {
+      try { eventsEs.close(); } catch (e) {}
+      setTimeout(connectEventsSse, 3000);
+      pollEvents();
+    };
+  }
+  pollEvents();
+  connectEventsSse();
+  setInterval(pollEvents, 1000);
+  setInterval(connectEventsSse, 60000); // 死んだSSEを張り直す
 
   /* ---- SSE購読 ---- */
   let es = null, sseRetryMs = 2000;

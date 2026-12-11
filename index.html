@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v7";
+  var APP_VERSION = "v8";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>よねだくん 聞き役 v7</title>
+<title>よねだくん 聞き役 v8</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -52,7 +52,7 @@
 </style>
 </head>
 <body>
-<h1>よねだくん 聞き役 v7</h1>
+<h1>よねだくん 聞き役 v8</h1>
 <p class="sub">「よねだくん」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でよねだくんに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -71,7 +71,7 @@
 </div>
 
 <div class="card">
-  <p class="hint" style="margin-top:0">Twitchコメント読み取り（匿名接続・ログイン不要）。会話モード中だけコメントがよねだくんに送られる。待機中は送らない。</p>
+  <p class="hint" style="margin-top:0">Twitchコメント読み取り（匿名接続・ログイン不要）。コメントがよねだくんに送られるのは会話モード中だけ。サブスク／ビッツは待機中でも拾って送る（姿が消えていても一時的に現れて喜ぶ）。</p>
   <div class="row">
     <input id="twitchChannel" type="text" value="kentoobeta" placeholder="Twitchチャンネル名（例: kentoobeta）" autocomplete="off" spellcheck="false">
     <button id="chatReconnect" class="sub2" type="button">このチャンネルに接続</button>
@@ -107,7 +107,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=7";
+  location.origin + baseDir + "display.html?room=" + room + "&v=8";
 $("regen").onclick = () => {
   if (!confirm("URLを作り直すと、OBS側のURLも貼り直しになるよ。いい？")) return;
   localStorage.removeItem("kentooai-room"); location.search = "";
@@ -177,6 +177,22 @@ function pushComment(user, text) {
                  logLine({ text: user + ": " + text, ts: data.ts, kind: "comment" }); })
     .catch(() => logLine({ text: "（コメント送信失敗）" + user + ": " + text,
                            ts: data.ts, kind: "error" }));
+}
+/* サブスク/ビッツイベント（v8）。会話モードでなくても必ず送る。 */
+function pushEvent(ev) {
+  const data = Object.assign({}, ev, { ts: Date.now() });
+  const label = data.type === "bits"
+    ? `${data.user} ${data.amount}ビッツ`
+    : `${data.user} サブスク` +
+      (data.recipient ? ` → ${data.recipient}` : "") +
+      (data.amount > 1 ? ` ×${data.amount}` : "") +
+      (data.months ? `（${data.months}か月）` : "");
+  fetch(api("events"), { method: "POST", body: JSON.stringify(data) })
+    .then(r => { if (!r.ok) throw new Error(r.status);
+                 logLine({ text: label, ts: data.ts, kind: data.type }); })
+    .catch(() => logLine({ text: "（イベント送信失敗）" + label,
+                           ts: data.ts, kind: "error" }));
+  $("latestComment").textContent = "最新イベント: " + label;
 }
 function publishState() {
   fetch(api("state"), { method: "PUT",
@@ -257,9 +273,75 @@ function handleFinal(raw) {
 }
 
 
+/* ---------- Twitch IRC行の解析（v8: サブスク/ビッツ） ----------
+   CAP REQ :twitch.tv/tags twitch.tv/commands 済みなので、
+   PRIVMSG の tags に bits=N、USERNOTICE の tags に msg-id 等が付いてくる。 */
+/* IRCタグのエスケープを戻す（\s=空白、\:=;、\\=\、\r、\n） */
+function unescapeTagValue(v) {
+  return String(v == null ? "" : v).replace(/\\(.)/g, (m, c) =>
+    c === "s" ? " " : c === ":" ? ";" : c === "\\" ? "\\" :
+    c === "r" ? "\r" : c === "n" ? "\n" : c);
+}
+function parseIrcTags(tagStr) {
+  const tags = {};
+  if (!tagStr) return tags;
+  for (const part of tagStr.split(";")) {
+    if (!part) continue;
+    const eq = part.indexOf("=");
+    if (eq < 0) tags[part] = "";
+    else tags[part.slice(0, eq)] = unescapeTagValue(part.slice(eq + 1));
+  }
+  return tags;
+}
+const SUB_MSG_IDS = new Set([
+  "sub", "resub", "subgift", "anonsubgift",
+  "submysterygift", "anonsubmysterygift",
+  "primepaidupgrade", "giftpaidupgrade", "anongiftpaidupgrade"
+]);
+/* 1行を解析して {event} / {comment} / null を返す（DOMに触らない純粋関数）。 */
+function parseTwitchLine(line) {
+  const m = line.match(/^(?:@(\S+) )?:([^ ]+) (PRIVMSG|USERNOTICE) #[^ ]+(?: :(.*))?$/);
+  if (!m) return null;
+  const tags = parseIrcTags(m[1] || "");
+  const prefix = m[2], command = m[3], text = (m[4] || "").trim();
+  const login = (prefix.split("!")[0] || "").trim();
+  const user = tags["display-name"] || tags["login"] || login;
+  if (command === "PRIVMSG") {
+    const bits = parseInt(tags["bits"], 10);
+    if (bits > 0) {
+      return { event: { type: "bits", user, amount: bits,
+                        ...(text ? { text } : {}),
+                        ...(tags["id"] ? { id: tags["id"] } : {}) } };
+    }
+    if (!text) return null;
+    return { comment: { user: login || user, text } };
+  }
+  /* USERNOTICE: サブスク系だけ拾う（raid/announcement等は無視） */
+  const msgId = tags["msg-id"] || "";
+  if (!SUB_MSG_IDS.has(msgId)) return null;
+  const months = parseInt(tags["msg-param-cumulative-months"] ||
+                          tags["msg-param-months"], 10);
+  const giftCount = parseInt(tags["msg-param-mass-gift-count"], 10);
+  const recipient = tags["msg-param-recipient-display-name"] ||
+                    tags["msg-param-recipient-user-name"] || "";
+  const plan = tags["msg-param-sub-plan"] || "";
+  return { event: {
+    type: "sub",
+    user: msgId.startsWith("anon") ? "匿名" : user,
+    msgId,
+    ...(months > 0 ? { months } : {}),
+    ...(giftCount > 0 ? { amount: giftCount } : {}),
+    ...(recipient ? { recipient } : {}),
+    ...(plan ? { plan } : {}),
+    ...(text ? { text } : {}),
+    ...(tags["id"] ? { id: tags["id"] } : {})
+  } };
+}
+
 /* ---------- Twitchチャット読み取り（匿名IRC WebSocket） ----------
-   ログイン不要の justinfan 匿名接続。会話モード中のみ comments へ push し、
-   待機中は接続を維持したまま送らない。切断時は自動再接続（指数バックオフ）。 */
+   ログイン不要の justinfan 匿名接続。コメントは会話モード中のみ comments へ push し、
+   待機中は送らない。サブスク/ビッツ（events）は待機中でも必ず送る（v8）。
+   切断時は自動再接続（指数バックオフ）。 */
 const TwitchChat = (() => {
   let ws = null, channel = "", generation = 0, retryMs = 3000, retryTimer = null;
   const saved = (localStorage.getItem("kentooai-twitch-channel") || "").trim();
@@ -279,16 +361,26 @@ const TwitchChat = (() => {
     retryTimer = setTimeout(() => { if (gen === generation) connect(); }, retryMs);
     retryMs = Math.min(retryMs * 2, 30000);
   }
+  /* 同じイベントを再接続時などに二重送信しない（IRCのidタグで判定） */
+  const seenEventIds = new Set();
   function handleLine(line) {
     if (line.startsWith("PING")) {
       try { ws.send("PONG :tmi.twitch.tv"); } catch (e) {}
       return;
     }
-    /* [@tags] :user!user@user.tmi.twitch.tv PRIVMSG #channel :text */
-    const m = line.match(/^(?:@\S+ )?:([^!@\s]+)![^ ]+ PRIVMSG #[^ ]+ :(.*)$/);
-    if (!m) return;
-    const user = m[1], text = m[2].trim();
-    if (!text) return;
+    const parsed = parseTwitchLine(line);
+    if (!parsed) return;
+    if (parsed.event) {
+      const ev = parsed.event;
+      if (ev.id) {
+        if (seenEventIds.has(ev.id)) return;
+        seenEventIds.add(ev.id);
+        if (seenEventIds.size > 500) seenEventIds.clear();
+      }
+      pushEvent(ev); // 待機中でも送る（v8）
+      return;
+    }
+    const { user, text } = parsed.comment;
     $("latestComment").textContent = "最新コメント: " + user + ": " + text +
       (conversation ? "" : "（待機中なので未送信）");
     if (conversation) pushComment(user, text);
