@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v6";
+  var APP_VERSION = "v7";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,15 +23,22 @@
   }catch(e){}
 })();
 </script>
-<title>よねだくん 表示 v6</title>
+<title>よねだくん 表示 v7</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
        font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif}
   /* ---- 簡易アバター（左下） ---- */
+  /* ---- 姿の出し入れ（v7） ----
+     名前を呼ばれる（state mode=conversation）まで完全非表示。
+     呼ばれたらフェードイン、「帰っていいよ」（standby）でフェードアウト。
+     お別れ返信の再生中は表示を維持し、再生後に消える。 */
   #avatarWrap{position:fixed;left:48px;bottom:64px;width:240px;text-align:center;
-              transition:opacity .8s;pointer-events:none}
-  #avatarWrap.idle{opacity:.85}
+              opacity:0;visibility:hidden;
+              transition:opacity .8s ease,visibility .8s;pointer-events:none}
+  body.present #avatarWrap{opacity:1;visibility:visible}
+  body.present #avatarWrap.idle{opacity:.92}
+  body:not(.present) #subtitle{opacity:0 !important;visibility:hidden}
   #avatar{position:relative;width:200px;height:200px;margin:0 auto;
           animation:bob 3.2s ease-in-out infinite}
   #avatarWrap.speaking #avatar{animation:bounce .38s ease-in-out infinite}
@@ -62,73 +69,26 @@
   #namePlate{display:inline-block;margin-top:14px;padding:6px 22px;border-radius:999px;
              background:#7c3aed;color:#fff;font-size:26px;font-weight:800;
              text-shadow:1px 1px 0 rgba(0,0,0,.4)}
-  /* ---- 考え中インジケーター（v6で大幅強化） ----
-     発話/コメントを受け取って返事を作っている間、アバター全体が太い紫の
-     アウトライン＋強い発光で脈打ち、字幕位置に大きな「考え中…」吹き出しが出る。
-     実機で「分からない」と言われたため、ゲーム画面の上でも一目で分かる強さにする。 */
-  #avatarWrap.thinking{opacity:1}
-  #avatarWrap.thinking #avatar{animation:thinkBob .9s ease-in-out infinite}
-  @keyframes thinkBob{0%,100%{transform:translateY(0) scale(1.04)}
-                      50%{transform:translateY(-10px) scale(1.1)}}
-  /* アバター全体を囲む太い発光リング（頭の外側に広がる） */
-  #avatarWrap.thinking #avatar::before{content:"";position:absolute;inset:-26px;
-             border-radius:76px;border:10px solid #e9d5ff;
-             animation:thinkRing .9s ease-in-out infinite;pointer-events:none}
-  @keyframes thinkRing{
-    0%,100%{box-shadow:0 0 30px 10px rgba(233,213,255,.9),
-                       0 0 80px 34px rgba(168,85,247,.75),
-                       inset 0 0 30px 6px rgba(192,132,252,.6);
-            opacity:.85}
-    50%{box-shadow:0 0 52px 22px rgba(255,255,255,1),
-                   0 0 130px 58px rgba(168,85,247,.95),
-                   inset 0 0 46px 12px rgba(233,213,255,.85);
-        opacity:1}}
-  #avatarWrap.thinking .head{border:12px solid #f5d0fe;
-             animation:thinkGlow .9s ease-in-out infinite}
-  @keyframes thinkGlow{
-    0%,100%{box-shadow:0 0 36px 14px rgba(217,70,239,.85),
-                       0 0 90px 36px rgba(124,58,237,.65),
-                       0 10px 34px rgba(0,0,0,.45)}
-    50%{box-shadow:0 0 60px 26px rgba(245,208,254,1),
-                   0 0 150px 60px rgba(168,85,247,.9),
-                   0 10px 34px rgba(0,0,0,.45)}}
-  #avatarWrap.thinking .antenna::after{background:#fff;width:34px;height:34px;
-             margin-left:-17px;top:-28px;
-             animation:thinkDot .9s ease-in-out infinite}
-  @keyframes thinkDot{0%,100%{box-shadow:0 0 26px 8px #e9d5ff}
-                      50%{box-shadow:0 0 60px 22px #fff}}
-  #avatarWrap.thinking #namePlate{background:#a855f7;
-             box-shadow:0 0 34px 10px rgba(192,132,252,.95)}
-  #thinkingLabel{display:block;margin:12px auto 0;width:fit-content;
-             padding:10px 34px;border-radius:999px;
-             background:#7c3aed;border:5px solid #f5d0fe;
-             color:#fff;font-size:36px;font-weight:900;letter-spacing:.06em;
+  /* ---- 考え中インジケーター（v7） ----
+     光る縁ではなく、クルクル回るローディング（スピナー）を頭上に大きく表示。
+     発話/コメント検知で表示、返事再生開始で消す、60秒で自動消去。 */
+  #spinnerWrap{position:absolute;left:50%;top:-178px;transform:translateX(-50%) translateY(8px);
+             text-align:center;opacity:0;visibility:hidden;
+             transition:opacity .25s,transform .25s,visibility .25s;pointer-events:none}
+  #avatarWrap.thinking #spinnerWrap{opacity:1;visibility:visible;
+             transform:translateX(-50%) translateY(0)}
+  #spinner{width:96px;height:96px;margin:0 auto;border-radius:50%;
+             border:14px solid rgba(233,213,255,.35);
+             border-top-color:#fff;border-right-color:#c084fc;
+             box-shadow:0 0 28px rgba(168,85,247,.8),inset 0 0 18px rgba(168,85,247,.5);
+             animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  #thinkingLabel{display:block;margin:14px auto 0;width:fit-content;
+             padding:8px 30px;border-radius:999px;
+             background:rgba(76,29,149,.95);border:4px solid #f5d0fe;
+             color:#fff;font-size:34px;font-weight:900;letter-spacing:.06em;
              text-shadow:2px 2px 0 rgba(0,0,0,.45);
-             box-shadow:0 0 40px 12px rgba(168,85,247,.9);
-             opacity:0;transform:translateY(8px) scale(.9);
-             transition:opacity .25s,transform .25s;pointer-events:none}
-  #avatarWrap.thinking #thinkingLabel{opacity:1;transform:translateY(0) scale(1);
-             animation:thinkPulse .9s ease-in-out infinite}
-  @keyframes thinkPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
-  /* 字幕吹き出し位置に出る大きな「考え中…」（字幕より手前） */
-  #thinkingBubble{position:fixed;left:320px;bottom:120px;z-index:5;
-            padding:30px 44px;text-align:left;
-            background:rgba(76,29,149,.95);border:6px solid #f5d0fe;border-radius:32px;
-            box-shadow:0 0 54px 16px rgba(168,85,247,.9),0 12px 36px rgba(0,0,0,.5);
-            color:#fff;font-size:60px;font-weight:900;line-height:1.3;letter-spacing:.05em;
-            text-shadow:3px 3px 0 rgba(0,0,0,.45);
-            opacity:0;transform:translateY(12px) scale(.94);
-            transition:opacity .25s,transform .25s;pointer-events:none}
-  #thinkingBubble::before{content:"";position:absolute;left:-30px;bottom:48px;
-                    border-style:solid;border-width:18px 30px 18px 0;
-                    border-color:transparent #f5d0fe transparent transparent}
-  #avatarWrap.thinking ~ #thinkingBubble{opacity:1;transform:translateY(0) scale(1);
-            animation:thinkBubblePulse .9s ease-in-out infinite}
-  @keyframes thinkBubblePulse{0%,100%{transform:scale(1)}50%{transform:scale(1.035)}}
-  #thinkingBubble .dots span{animation:thinkDots 1.2s ease-in-out infinite}
-  #thinkingBubble .dots span:nth-child(2){animation-delay:.2s}
-  #thinkingBubble .dots span:nth-child(3){animation-delay:.4s}
-  @keyframes thinkDots{0%,100%{opacity:.25}50%{opacity:1}}
+             box-shadow:0 0 30px rgba(168,85,247,.85)}
   /* ---- 字幕（アバター右側の吹き出し） ---- */
   #subtitle{position:fixed;left:320px;bottom:120px;max-width:980px;
             padding:26px 34px;text-align:left;
@@ -156,6 +116,7 @@
 <body>
 <div id="badge">● よねだくん接続OK</div>
 <div id="avatarWrap" class="idle">
+  <div id="spinnerWrap"><div id="spinner"></div><div id="thinkingLabel">考え中…</div></div>
   <div id="avatar">
     <div class="antenna"></div>
     <div class="head"></div>
@@ -164,10 +125,8 @@
     <div class="mouth"></div>
   </div>
   <div id="namePlate">よねだくん</div>
-  <div id="thinkingLabel">考え中…</div>
 </div>
 <div id="subtitle"></div>
-<div id="thinkingBubble">考え中<span class="dots"><span>・</span><span>・</span><span>・</span></span></div>
 <div id="warn"></div>
 <audio id="player" preload="auto"></audio>
 
@@ -192,6 +151,80 @@ if (!room) {
 } else {
   const replyUrl = `${DATABASE_URL}/rooms/${room}/kentooai/reply.json`;
   const playbackUrl = `${DATABASE_URL}/rooms/${room}/kentooai/playback.json`;
+  const stateUrl = `${DATABASE_URL}/rooms/${room}/kentooai/state.json`;
+
+  /* ---- 姿の出し入れ（v7） ----
+     state mode=conversation でフェードイン、standby でフェードアウト。
+     standby直後にお別れ返信が来ることがあるので、消えるまで少し待つ。
+     再生中/キューありの間は表示維持し、再生終了後に消える。 */
+  let mode = null;            // "conversation" | "standby" | null(未取得)
+  let hideDelayTimer = null;
+  function setPresent(on) {
+    document.body.classList.toggle("present", !!on);
+  }
+  function cancelHide() {
+    if (hideDelayTimer) { clearTimeout(hideDelayTimer); hideDelayTimer = null; }
+  }
+  function maybeHide(delayMs) {
+    if (mode !== "standby") return;
+    if (playing || queue.length) return; // 再生終了時に再度呼ばれる
+    cancelHide();
+    hideDelayTimer = setTimeout(() => {
+      hideDelayTimer = null;
+      if (mode === "standby" && !playing && !queue.length) {
+        clearThinking();
+        setPresent(false);
+      }
+    }, delayMs == null ? 5000 : delayMs);
+  }
+  function onState(st) {
+    if (!st || typeof st !== "object" || !st.mode) return;
+    const prev = mode;
+    mode = st.mode;
+    if (mode === "conversation") {
+      cancelHide();
+      setPresent(true);
+    } else if (mode === "standby") {
+      /* 初回読み込み時 standby なら非表示のまま。会話中からの移行は
+         お別れ返信を待つため少し遅らせて消す。 */
+      if (prev === null && !playing && !queue.length) setPresent(false);
+      else maybeHide(5000);
+    }
+  }
+  let statePollInFlight = false;
+  function pollState() {
+    if (statePollInFlight) return;
+    statePollInFlight = true;
+    fetch(stateUrl, { cache: "no-store" })
+      .then(res => res.ok ? res.json() : null)
+      .then(onState)
+      .catch(() => {})
+      .finally(() => { statePollInFlight = false; });
+  }
+  let stateEs = null;
+  function connectStateSse() {
+    try { if (stateEs) stateEs.close(); } catch (e) {}
+    stateEs = new EventSource(stateUrl);
+    const on = e => {
+      try {
+        const d = JSON.parse(e.data);
+        if (d.path === "/" && d.data != null) onState(d.data);
+        else if (d.path === "/mode") onState({ mode: d.data });
+        else pollState();
+      } catch (err) {}
+    };
+    stateEs.addEventListener("put", on);
+    stateEs.addEventListener("patch", on);
+    stateEs.onerror = () => {
+      try { stateEs.close(); } catch (e) {}
+      setTimeout(connectStateSse, 3000);
+      pollState();
+    };
+  }
+  pollState();
+  connectStateSse();
+  setInterval(pollState, 1000);
+  setInterval(connectStateSse, 60000);
 
   /* 接続バッジは数秒だけ（OBSで読み込み確認用） */
   $("badge").className = "show";
@@ -225,6 +258,8 @@ if (!room) {
     baselineDone = true;
     if (isFirst && r.ts && r.ts < loadAt - 2000) return;
     queue.push(r);
+    cancelHide();
+    setPresent(true); // お別れ返信など、standbyでも再生中は姿を見せる
     playNext();
   }
 
@@ -258,6 +293,7 @@ if (!room) {
       publishPlayback(r, false);
       hideTimer = setTimeout(() => { sub.className = ""; }, 2000);
       playNext();
+      maybeHide(2200); // standbyなら字幕が消えた頃にフェードアウト
     };
     if (!r.audioUrl && !r.audioBase64) { setTimeout(done, 3000); return; } // 字幕のみ
     let finished = false;
@@ -278,8 +314,8 @@ if (!room) {
     });
   }
 
-  /* ---- 考え中インジケーター（v6） ----
-     新しい発話/コメントを検知したらアバター全体を光らせて「考え中…」を出す。
+  /* ---- 考え中インジケーター（v7） ----
+     新しい発話/コメントを検知したら頭上にスピナー＋「考え中…」を出す。
      返事の再生開始（playNext）で消し、返事が来ないまま60秒で自動で消す。
      実機で検知が動かなかったため、検知は二重化して単純にした:
        1) SSE購読（utterances/comments）: 初回イベントはbaselineとして無視し、
@@ -368,7 +404,7 @@ if (!room) {
   }
   function pollThinking() { thinkSources.forEach(pollThinkingSource); }
   thinkSources.forEach(src => { pollThinkingSource(src); connectThinkSse(src); });
-  setInterval(pollThinking, 500); // 話しかけた直後にすぐ光らせる
+  setInterval(pollThinking, 500); // 話しかけた直後にすぐ出す
   setInterval(() => thinkSources.forEach(connectThinkSse), 60000); // 死んだSSEを張り直す
 
   /* ---- SSE購読 ---- */
