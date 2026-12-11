@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v12";
+  var APP_VERSION = "v13";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v12</title>
+<title>ベータ 聞き役 v13</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -55,7 +55,7 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v12</h1>
+<h1>ベータ 聞き役 v13</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -74,6 +74,7 @@
   <div id="reply"></div>
   <div class="row" style="margin-top:14px">
     <button id="modeBtn" class="sub2" type="button">手動で会話モード開始</button>
+    <label style="font-size:14px"><input type="checkbox" id="useShared"> 字幕側の認識を使う（字幕と同時使用時はこちら。認識の競合回避）</label>
     <input id="testText" type="text" placeholder="テスト送信（会話モード中のみ）">
     <button id="testBtn" class="sub2" type="button">送信</button>
   </div>
@@ -116,7 +117,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=12";
+  location.origin + baseDir + "display.html?room=" + room + "&v=13";
 $("regen").onclick = () => {
   if (!confirm("URLを作り直すと、OBS側のURLも貼り直しになるよ。いい？")) return;
   localStorage.removeItem("kentooai-room"); location.search = "";
@@ -254,33 +255,32 @@ $("streamStart").onclick = () => {
   poll(); setInterval(poll, 5000);
 })();
 
-/* 返事テキストの表示だけ（音は鳴らさない）。SSE購読のみでポーリングしない
-   （reply には音声base64が入るため、繰り返しダウンロードしない）。 */
+/* 返事テキストの表示だけ（音は鳴らさない）。v13: SSEは接続枠を占有するため廃止し、
+   ETag条件付き連鎖ポーリングにする（変化なしは304で本文なし、音声base64を
+   繰り返しダウンロードしない）。 */
 (function watchReply() {
-  try {
-    const es = new EventSource(api("reply"));
-    const on = e => {
+  let etag = null, lastText = "";
+  async function loop() {
+    for (;;) {
       try {
-        const d = JSON.parse(e.data);
-        if (d.data && d.data.text) $("reply").textContent = "ベータ: " + d.data.text;
-      } catch (err) {}
-    };
-    es.addEventListener("put", on);
-    es.addEventListener("patch", on);
-  } catch (e) {}
+        const headers = { "X-Firebase-ETag": "true" };
+        if (etag) headers["If-None-Match"] = etag;
+        const r = await fetch(api("reply"), { cache: "no-store", headers });
+        if (r.ok) {
+          const et = r.headers.get("ETag");
+          if (et) etag = et;
+          const d = await r.json();
+          if (d && d.text && d.text !== lastText) {
+            lastText = d.text;
+            $("reply").textContent = "ベータ: " + d.text;
+          }
+        }
+      } catch (e) {}
+      await new Promise(res => setTimeout(res, 1000));
+    }
+  }
+  loop();
 })();
-
-function logLine(d) {
-  const li = document.createElement("li");
-  const t = new Date(d.ts).toLocaleTimeString("ja-JP");
-  li.innerHTML = `<span class="t"></span><span class="kind"></span><span class="x"></span>`;
-  li.querySelector(".t").textContent = t;
-  li.querySelector(".kind").textContent = d.kind || "";
-  li.querySelector(".x").textContent = d.text;
-  const log = $("log");
-  log.prepend(li);
-  while (log.children.length > 50) log.lastChild.remove();
-}
 
 /* ---------- モード判定 ----------
    認識結果の表記ゆれ（ベータ / べーた / ベーター / β等）を吸収する。旧名「よねだくん」「ケントゥAI」でも一応反応する。 */
@@ -491,6 +491,8 @@ function startRec() {
     if (e.error === "not-allowed") {
       running = false; KeepAlive.stop(); updateBtn();
       $("status").textContent = "マイクが許可されていません";
+    } else if (e.error !== "no-speech" && e.error !== "aborted") {
+      $("status").textContent = "認識エラー: " + e.error + "（自動で再開を試みる）";
     }
   };
   rec.onend = () => { recActive = false; if (running) setTimeout(tryStartRec, 300); };
@@ -509,9 +511,40 @@ function updateBtn() {
   $("toggle").className = running ? "stop" : "";
   $("status").textContent = running ? "聞き取り中" : "停止中";
 }
+/* v13: ライブ字幕側の認識結果共有（kentoo-speech）を受け取る経路。
+   字幕とベータが各自 SpeechRecognition を起動すると競合して片方が止まる
+   （2026-12-12初お披露目で発話が届かなかった疑い）。チェックON時は
+   自前認識を起動せず、字幕側の確定結果を handleFinal に流す。 */
+const useSharedEl = $("useShared");
+useSharedEl.checked = localStorage.getItem("kentooai-use-shared") === "1";
+useSharedEl.onchange = () => {
+  localStorage.setItem("kentooai-use-shared", useSharedEl.checked ? "1" : "0");
+  if (running) { // 実行中に切り替えたら認識経路を張り替える
+    if (useSharedEl.checked) { if (rec) rec.stop(); $("status").textContent = "字幕側の認識で判定中"; }
+    else startRec();
+  }
+};
+let lastSharedFinal = "", lastSharedAt = 0;
+if ("BroadcastChannel" in window) {
+  const speechBC = new BroadcastChannel("kentoo-speech");
+  speechBC.onmessage = e => {
+    const d = e.data;
+    if (!running || !useSharedEl.checked || !d || d.type !== "kentoo-speech" || !d.text) return;
+    $("now").textContent = d.text;
+    if (!d.final) return;
+    const now = Date.now();
+    if (d.text === lastSharedFinal && now - lastSharedAt < 3000) return; // 二重受信防止
+    lastSharedFinal = d.text; lastSharedAt = now;
+    handleFinal(d.text);
+  };
+}
 $("toggle").onclick = () => {
   running = !running; updateBtn();
-  if (running) { KeepAlive.start(); startRec(); publishState(); }
+  if (running) {
+    KeepAlive.start(); publishState();
+    if (useSharedEl.checked) $("status").textContent = "字幕側の認識で判定中";
+    else startRec();
+  }
   else {
     KeepAlive.stop();
     if (rec) rec.stop();

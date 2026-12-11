@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v12";
+  var APP_VERSION = "v13";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 表示 v12</title>
+<title>ベータ 表示 v13</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -193,11 +193,15 @@
 "use strict";
 /* OBSブラウザソース用。rooms/{room}/kentooai/reply を監視し、
    新しい返信が来たら音声を自動再生＋字幕表示する。同じ返信は二度再生しない。
-   監視は SSE（即時）＋1秒ポーリング（OBS内ブラウザでSSEが死ぬ対策。情報テロップの教訓）。
-   v4: ETag条件付きポーリングが304誤判定で新規返信を取りこぼす疑いがあったため、
-   通常ポーリングはETagを使わず毎回取得する。音声base64（数十〜百数十KB）の
-   再ダウンロードが毎秒発生するが、返信は上書き1件のみで、取りこぼし防止を優先。
-   代わりに「前回と全く同じ本文ならJSONパース前に捨てる」軽量チェックを入れる。 */
+   v13 根本修正: 従来は state/status/utterances/comments/events/reply の6本の
+   EventSource(SSE)を張っていた。RTDBはHTTP/1.1で、Chromiumの同一ホスト同時接続は
+   最大6本。OBSの全ブラウザソース（字幕・PNGTuber・テロップ・ベータ）は接続プールを
+   共有するため、SSEが枠を占有し、ポーリング等のfetchが無期限にキュー待ちになって
+   「姿が出ない・声が出ない・テロップが流れない」が起きていた（再読み込みで一時的に
+   直るのも、接続の取り合いが変わるため）。
+   v13では長命接続を一切張らず、応答完了を起点に次を即つなぐ連鎖ポーリング1本に統一。
+   replyはETag条件付き取得（変化なしは304で本文なし）なので音声base64の
+   再ダウンロードも発生しない。タイマー間引きにも依存しない。 */
 const DATABASE_URL = "https://favorite-live-38408-default-rtdb.asia-southeast1.firebasedatabase.app";
 const params = new URLSearchParams(location.search);
 const room = params.get("room") || "";
@@ -259,38 +263,14 @@ if (!room) {
   }
   let statePollInFlight = false;
   function pollState() {
-    if (statePollInFlight) return;
+    if (statePollInFlight) return Promise.resolve();
     statePollInFlight = true;
-    fetch(stateUrl, { cache: "no-store" })
+    return fetch(stateUrl, { cache: "no-store" })
       .then(res => res.ok ? res.json() : null)
       .then(onState)
       .catch(() => {})
       .finally(() => { statePollInFlight = false; });
   }
-  let stateEs = null;
-  function connectStateSse() {
-    try { if (stateEs) stateEs.close(); } catch (e) {}
-    stateEs = new EventSource(stateUrl);
-    const on = e => {
-      try {
-        const d = JSON.parse(e.data);
-        if (d.path === "/" && d.data != null) onState(d.data);
-        else if (d.path === "/mode") onState({ mode: d.data });
-        else pollState();
-      } catch (err) {}
-    };
-    stateEs.addEventListener("put", on);
-    stateEs.addEventListener("patch", on);
-    stateEs.onerror = () => {
-      try { stateEs.close(); } catch (e) {}
-      setTimeout(connectStateSse, 3000);
-      pollState();
-    };
-  }
-  pollState();
-  connectStateSse();
-  setInterval(pollState, 1000);
-  setInterval(connectStateSse, 60000);
 
   /* ---- 作業中表示（v9、Suzuki案 2026-12-11） ----
      Museが調べ物等の作業でレスポンスが悪くなる時、kentooai/status に
@@ -321,37 +301,14 @@ if (!room) {
   }
   let statusPollInFlight = false;
   function pollStatus() {
-    if (statusPollInFlight) return;
+    if (statusPollInFlight) return Promise.resolve();
     statusPollInFlight = true;
-    fetch(statusUrl, { cache: "no-store" })
+    return fetch(statusUrl, { cache: "no-store" })
       .then(res => res.ok ? res.json() : null)
       .then(onStatus)
       .catch(() => {})
       .finally(() => { statusPollInFlight = false; });
   }
-  let statusEs = null;
-  function connectStatusSse() {
-    try { if (statusEs) statusEs.close(); } catch (e) {}
-    statusEs = new EventSource(statusUrl);
-    const on = e => {
-      try {
-        const d = JSON.parse(e.data);
-        if (d.path === "/") onStatus(d.data);
-        else pollStatus();
-      } catch (err) {}
-    };
-    statusEs.addEventListener("put", on);
-    statusEs.addEventListener("patch", on);
-    statusEs.onerror = () => {
-      try { statusEs.close(); } catch (e) {}
-      setTimeout(connectStatusSse, 3000);
-      pollStatus();
-    };
-  }
-  pollStatus();
-  connectStatusSse();
-  setInterval(pollStatus, 1000);
-  setInterval(connectStatusSse, 60000);
 
   /* 接続バッジは数秒だけ（OBSで読み込み確認用） */
   $("badge").className = "show";
@@ -445,11 +402,9 @@ if (!room) {
   /* ---- 考え中インジケーター（v7） ----
      新しい発話/コメントを検知したら頭上にスピナー＋「考え中…」を出す。
      返事の再生開始（playNext）で消し、返事が来ないまま60秒で自動で消す。
-     実機で検知が動かなかったため、検知は二重化して単純にした:
-       1) SSE購読（utterances/comments）: 初回イベントはbaselineとして無視し、
-          以後の put/patch は新しい発話/コメントとして即 setThinking。
-       2) shallow=true ポーリング（キー一覧だけ取得し最新キーを比較）。
-          orderByクエリは使わない。in-flightが固まっても5秒で強制解除する。
+     検知は shallow=true ポーリング（キー一覧だけ取得し最新キーを比較）。
+     v13でSSE二重化は廃止（接続枠占有が不具合の主因だったため）。
+     orderByクエリは使わない。in-flightが固まっても5秒で強制解除する。
      初回読み込み時に既にあった発話/コメントでは光らせない（baseline）。 */
   let thinkTimer = null;
   function setThinking() {
@@ -467,9 +422,7 @@ if (!room) {
     name,
     url: `${DATABASE_URL}/rooms/${room}/kentooai/${name}.json`,
     lastKey: undefined, // undefined=baseline未取得、null=まだ1件もない
-    inFlightSince: 0,
-    sseBaselineDone: false,
-    es: null
+    inFlightSince: 0
   }));
   function noteThinkKeys(src, keys) {
     const key = keys.length ? keys[keys.length - 1] : null;
@@ -479,11 +432,11 @@ if (!room) {
   }
   function pollThinkingSource(src) {
     const now = Date.now();
-    if (src.inFlightSince && now - src.inFlightSince < 5000) return;
+    if (src.inFlightSince && now - src.inFlightSince < 5000) return Promise.resolve();
     src.inFlightSince = now; // 固まっても5秒経てば次が走る
     const ctl = ("AbortController" in window) ? new AbortController() : null;
     const timer = ctl ? setTimeout(() => ctl.abort(), 4000) : null;
-    fetch(src.url + "?shallow=true", { cache: "no-store",
+    return fetch(src.url + "?shallow=true", { cache: "no-store",
                      signal: ctl ? ctl.signal : undefined })
       .then(res => { if (!res.ok) throw new Error(res.status); return res.json(); })
       .then(data => {
@@ -498,50 +451,15 @@ if (!room) {
         if (src.inFlightSince === now) src.inFlightSince = 0;
       });
   }
-  function connectThinkSse(src) {
-    try { if (src.es) src.es.close(); } catch (e) {}
-    src.sseBaselineDone = false;
-    src.es = new EventSource(src.url);
-    const on = e => {
-      let d = null;
-      try { d = JSON.parse(e.data); } catch (err) { return; }
-      if (!src.sseBaselineDone) {
-        /* 接続直後の全件putはbaseline。最新キーを覚えるだけで光らせない。 */
-        src.sseBaselineDone = true;
-        if (d && d.path === "/" && d.data && typeof d.data === "object") {
-          noteThinkKeys(src, Object.keys(d.data).sort());
-        }
-        return;
-      }
-      if (d && d.data != null) {
-        /* path "/-Pxxxx" の新規push、またはpatchの新規キー */
-        if (d.path && d.path !== "/") {
-          const k = d.path.replace(/^\//, "").split("/")[0];
-          if (k) noteThinkKeys(src, [k]);
-        } else if (d.data && typeof d.data === "object") {
-          noteThinkKeys(src, Object.keys(d.data).sort());
-        }
-        setThinking();
-      }
-    };
-    src.es.addEventListener("put", on);
-    src.es.addEventListener("patch", on);
-    src.es.onerror = () => {
-      try { src.es.close(); } catch (e) {}
-      setTimeout(() => connectThinkSse(src), 3000);
-      pollThinkingSource(src);
-    };
+  function pollThinking() {
+    return Promise.all(thinkSources.map(pollThinkingSource));
   }
-  function pollThinking() { thinkSources.forEach(pollThinkingSource); }
-  thinkSources.forEach(src => { pollThinkingSource(src); connectThinkSse(src); });
-  setInterval(pollThinking, 500); // 話しかけた直後にすぐ出す
-  setInterval(() => thinkSources.forEach(connectThinkSse), 60000); // 死んだSSEを張り直す
 
   /* ---- サブスク/ビッツで過剰に喜ぶ（v8） ----
      kentooai/events を監視し、新規イベントで跳ねる・回る・紙吹雪。
      金額が大きいほど派手で長く。姿が消えている時でも一時的に現れ、
      喜び終わったら（standbyなら）消える。感謝の声はMuse側が別途返す。
-     監視は考え中検知と同じく SSE＋shallowポーリング二重化。
+     監視は shallowポーリング（v13でSSEは廃止）。
      読み込み前からあったイベントでは喜ばない（baseline）。 */
   const eventsUrl = `${DATABASE_URL}/rooms/${room}/kentooai/events.json`;
   const seenEventKeys = new Set();
@@ -631,7 +549,7 @@ if (!room) {
     if (!celebrateNew) { fresh.forEach(k => seenEventKeys.add(k)); return; }
     /* 新規キーの中身を1件ずつ取得して喜ぶ。取得失敗時はseenから外して再試行 */
     fresh.sort().forEach(k => {
-      seenEventKeys.add(k); // 先に確保してSSE/ポーリングの二重処理を防ぐ
+      seenEventKeys.add(k); // 先に確保して二重処理を防ぐ
       fetch(`${DATABASE_URL}/rooms/${room}/kentooai/events/${k}.json`,
             { cache: "no-store" })
         .then(res => { if (!res.ok) throw new Error(res.status); return res.json(); })
@@ -642,9 +560,9 @@ if (!room) {
   let eventsPollInFlightSince = 0;
   function pollEvents() {
     const now = Date.now();
-    if (eventsPollInFlightSince && now - eventsPollInFlightSince < 5000) return;
+    if (eventsPollInFlightSince && now - eventsPollInFlightSince < 5000) return Promise.resolve();
     eventsPollInFlightSince = now;
-    fetch(eventsUrl + "?shallow=true", { cache: "no-store" })
+    return fetch(eventsUrl + "?shallow=true", { cache: "no-store" })
       .then(res => { if (!res.ok) throw new Error(res.status); return res.json(); })
       .then(data => {
         const keys = (data && typeof data === "object") ? Object.keys(data) : [];
@@ -655,82 +573,28 @@ if (!room) {
         if (eventsPollInFlightSince === now) eventsPollInFlightSince = 0;
       });
   }
-  let eventsEs = null, eventsSseBaselineDone = false;
-  function connectEventsSse() {
-    try { if (eventsEs) eventsEs.close(); } catch (e) {}
-    eventsSseBaselineDone = false;
-    eventsEs = new EventSource(eventsUrl);
-    const on = e => {
-      let d = null;
-      try { d = JSON.parse(e.data); } catch (err) { return; }
-      if (!eventsSseBaselineDone) {
-        eventsSseBaselineDone = true;
-        if (d && d.path === "/" && d.data && typeof d.data === "object") {
-          noteEventKeys(Object.keys(d.data), false);
-        } else if (!eventsBaselineDone) {
-          pollEvents(); // 空だった場合もbaselineを確定させる
-        }
-        return;
-      }
-      if (!d || d.data == null) return;
-      if (d.path && d.path !== "/") {
-        /* path "/-Pxxxx" の新規push。中身がそのまま入っている */
-        const k = d.path.replace(/^\//, "").split("/")[0];
-        if (k && d.data && typeof d.data === "object" && d.data.type) onEvent(k, d.data);
-        else if (k) noteEventKeys([k], true);
-      } else if (d.data && typeof d.data === "object") {
-        noteEventKeys(Object.keys(d.data), true);
-      }
-    };
-    eventsEs.addEventListener("put", on);
-    eventsEs.addEventListener("patch", on);
-    eventsEs.onerror = () => {
-      try { eventsEs.close(); } catch (e) {}
-      setTimeout(connectEventsSse, 3000);
-      pollEvents();
-    };
-  }
-  pollEvents();
-  connectEventsSse();
-  setInterval(pollEvents, 1000);
-  setInterval(connectEventsSse, 60000); // 死んだSSEを張り直す
 
-  /* ---- SSE購読 ---- */
-  let es = null, sseRetryMs = 2000;
-  function connectSse() {
-    try { if (es) es.close(); } catch (e) {}
-    es = new EventSource(replyUrl);
-    const on = e => {
-      try {
-        const d = JSON.parse(e.data);
-        if (d.data != null) onReply(d.data);
-      } catch (err) {}
-    };
-    es.addEventListener("put", on);
-    es.addEventListener("patch", on);
-    es.onopen = () => { sseRetryMs = 2000; poll(); };
-    es.onerror = () => {
-      /* OBS内ブラウザではSSEが黙って死ぬことがある。エラー時は張り直し、
-         その間は1秒ポーリングが受け取りを担う。 */
-      try { es.close(); } catch (e) {}
-      setTimeout(connectSse, sseRetryMs);
-      sseRetryMs = Math.min(sseRetryMs * 2, 15000);
-      poll();
-    };
-  }
-  /* ---- ポーリング（1秒・ETagなし） ---- */
-  let pollInFlight = false, lastBody = null;
+  /* ---- v13: 連鎖ポーリング（長命接続なし） ----
+     replyはETag条件付き: 変化がなければ304で本文が返らないため、
+     音声base64を繰り返しダウンロードしない。ETagは200応答のものだけ保持し、
+     304では更新しない（取りこぼし防止）。本文が前回と同一ならパース前に捨てる。 */
+  let pollInFlight = false, lastBody = null, replyEtag = null;
   function poll() {
-    if (pollInFlight) return; // 同時実行の競合で新規返信を捨てない
+    if (pollInFlight) return Promise.resolve();
     pollInFlight = true;
     const ctl = ("AbortController" in window) ? new AbortController() : null;
-    const timer = ctl ? setTimeout(() => ctl.abort(), 4000) : null;
-    fetch(replyUrl, { cache: "no-store",
+    const timer = ctl ? setTimeout(() => ctl.abort(), 5000) : null;
+    const headers = { "X-Firebase-ETag": "true" };
+    if (replyEtag) headers["If-None-Match"] = replyEtag;
+    return fetch(replyUrl, { cache: "no-store", headers,
                       signal: ctl ? ctl.signal : undefined })
       .then(async res => {
+        if (res.status === 304) return; // 変化なし
         if (!res.ok) return;
+        const et = res.headers.get("ETag");
+        if (et) replyEtag = et;
         const body = await res.text();
-        if (body === lastBody) return; // 変化なし（パース前に捨てる）
+        if (body === lastBody) return;
         lastBody = body;
         try { onReply(JSON.parse(body)); } catch (e) {}
       })
@@ -740,14 +604,44 @@ if (!room) {
         pollInFlight = false;
       });
   }
-  connectSse();
-  poll();
-  setInterval(poll, 1000);
-  setInterval(() => { connectSse(); poll(); }, 30000); // 死んだSSEを定期的に張り直す
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
-  window.addEventListener("focus", poll);
-  window.addEventListener("pageshow", poll);
-  window.addEventListener("online", () => { connectSse(); poll(); });
+  /* 統一ループ: 応答が返ったら次を即つなぐので、タイマー間引きに依存しない。
+     1周ごとに reply/state を見て、status/考え中/events は1周おき。
+     周回の合間の短い待ちは Worker のtickでも起こす（ページ側タイマーが
+     間引かれてもWorkerが生きていれば進む）。 */
+  let workerWake = null;
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(
+      ["setInterval(function(){postMessage(1)},150)"], { type: "text/javascript" })));
+    w.onmessage = () => { if (workerWake) { const f = workerWake; workerWake = null; f(); } };
+  } catch (e) {}
+  function briefWait() {
+    return new Promise(res => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; workerWake = null; res(); } };
+      workerWake = finish;
+      setTimeout(finish, 150);
+    });
+  }
+  (async () => {
+    let cycle = 0;
+    for (;;) {
+      cycle++;
+      try {
+        await poll();
+        await pollState();
+        if (cycle % 2 === 0) {
+          await pollStatus();
+          await pollThinking();
+          await pollEvents();
+        }
+      } catch (e) {}
+      await briefWait();
+    }
+  })();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); pollState(); } });
+  window.addEventListener("focus", () => { poll(); pollState(); });
+  window.addEventListener("pageshow", () => { poll(); pollState(); });
+  window.addEventListener("online", () => { poll(); pollState(); });
 }
 </script>
 </body>
