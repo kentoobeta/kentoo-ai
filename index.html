@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v21";
+  var APP_VERSION = "v22";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v21</title>
+<title>ベータ 聞き役 v22</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -55,7 +55,7 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v21</h1>
+<h1>ベータ 聞き役 v22</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -118,7 +118,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=21";
+  location.origin + baseDir + "display.html?room=" + room + "&v=22";
 $("copyUrl").onclick = async () => {
   try { await navigator.clipboard.writeText($("displayUrl").textContent); $("copyMsg").textContent = "コピーしたよ"; }
   catch (e) { $("copyMsg").textContent = "コピーできなかった。URLを直接選択してね"; }
@@ -497,8 +497,9 @@ const TwitchChat = (() => {
 
 /* ---------- 音声認識（ライブ字幕ツールから踏襲） ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-let rec = null, running = false, recActive = false;
+let rec = null, running = false, recActive = false, ownRecWanted = false;
 function startRec() {
+  ownRecWanted = true;
   if (!SR) { $("status").textContent = "このブラウザは音声認識に未対応（Chrome/Edgeで開いて）"; return; }
   rec = new SR(); rec.lang = "ja-JP"; rec.interimResults = true; rec.continuous = true;
   rec.onresult = e => {
@@ -518,7 +519,7 @@ function startRec() {
       $("status").textContent = "認識エラー: " + e.error + "（自動で再開を試みる）";
     }
   };
-  rec.onend = () => { recActive = false; if (running) setTimeout(tryStartRec, 300); };
+  rec.onend = () => { recActive = false; if (running && ownRecWanted) setTimeout(() => { if (running && ownRecWanted && !recActive) startRec(); }, 300); };
   tryStartRec();
 }
 function tryStartRec() {
@@ -528,7 +529,7 @@ function tryStartRec() {
 document.addEventListener("visibilitychange", () => {
   if (running) setTimeout(tryStartRec, 500);
 });
-setInterval(() => { if (running && !recActive) tryStartRec(); }, 3000);
+setInterval(() => { if (running && ownRecWanted && !recActive) startRec(); }, 3000);
 function updateBtn() {
   $("toggle").textContent = running ? "止める" : "聞き取りを始める";
   $("toggle").className = running ? "stop" : "";
@@ -561,11 +562,13 @@ if ("BroadcastChannel" in window) {
     }
     if (running && useSharedEl.checked && d && d.type === "kentoo-speech-heartbeat") {
       lastSharedAnyAt = Date.now();
+      ownRecWanted = false;
       if (rec && recActive) rec.stop();
       return;
     }
     if (!running || !useSharedEl.checked || !d || d.type !== "kentoo-speech" || !d.text) return;
     lastSharedAnyAt = Date.now();
+    ownRecWanted = false;
     if (rec && recActive) rec.stop(); // 字幕側が生きている間は自前認識を止める
     $("status").textContent = "字幕側の認識で判定中";
     $("now").textContent = d.text;
