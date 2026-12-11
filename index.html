@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v10";
+  var APP_VERSION = "v11";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>よねだくん 聞き役 v9</title>
+<title>ベータ 聞き役 v11</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -52,16 +52,16 @@
 </style>
 </head>
 <body>
-<h1>よねだくん 聞き役 v10</h1>
-<p class="sub">「よねだくん」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でよねだくんに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
+<h1>ベータ 聞き役 v11</h1>
+<p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
   <div class="row">
     <button id="toggle" type="button">聞き取りを始める</button>
     <span id="status">停止中</span>
-    <span id="watcher" style="color:#999">よねだくん待ち受け：不明</span>
+    <span id="watcher" style="color:#999">ベータ待ち受け：不明</span>
   </div>
-  <div id="mode" style="margin-top:14px">💤 待機中<small>「よねだくん」と呼んでね</small></div>
+  <div id="mode" style="margin-top:14px">💤 待機中<small>「ベータ」と呼んでね</small></div>
   <div id="now"></div>
   <div id="reply"></div>
   <div class="row" style="margin-top:14px">
@@ -72,7 +72,7 @@
 </div>
 
 <div class="card">
-  <p class="hint" style="margin-top:0">Twitchコメント読み取り（匿名接続・ログイン不要）。コメントがよねだくんに送られるのは会話モード中だけ。サブスク／ビッツは待機中でも拾って送る（姿が消えていても一時的に現れて喜ぶ）。</p>
+  <p class="hint" style="margin-top:0">Twitchコメント読み取り（匿名接続・ログイン不要）。コメントがベータに送られるのは会話モード中だけ。サブスク／ビッツは待機中でも拾って送る（姿が消えていても一時的に現れて喜ぶ）。</p>
   <div class="row">
     <input id="twitchChannel" type="text" value="kentoobeta" placeholder="Twitchチャンネル名（例: kentoobeta）" autocomplete="off" spellcheck="false">
     <button id="chatReconnect" class="sub2" type="button">このチャンネルに接続</button>
@@ -108,7 +108,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=10";
+  location.origin + baseDir + "display.html?room=" + room + "&v=11";
 $("regen").onclick = () => {
   if (!confirm("URLを作り直すと、OBS側のURLも貼り直しになるよ。いい？")) return;
   localStorage.removeItem("kentooai-room"); location.search = "";
@@ -210,12 +210,12 @@ function publishState() {
     try {
       const r = await fetch(api("heartbeat") + "?t=" + Date.now(), { cache: "no-store" });
       const d = await r.json();
-      if (!d || !d.ts) { el.textContent = "よねだくん待ち受け：不明"; el.style.color = "#999"; return; }
+      if (!d || !d.ts) { el.textContent = "ベータ待ち受け：不明"; el.style.color = "#999"; return; }
       const age = Math.round((Date.now() - d.ts) / 1000);
       if (d.state === "watching" && age <= 25) {
-        el.textContent = "● よねだくん待ち受け中"; el.style.color = "#9f9";
+        el.textContent = "● ベータ待ち受け中"; el.style.color = "#9f9";
       } else if (d.state === "thinking") {
-        el.textContent = "● よねだくん考え中（" + age + "秒）"; el.style.color = "#fd6";
+        el.textContent = "● ベータ考え中（" + age + "秒）"; el.style.color = "#fd6";
       } else if (d.state === "replied" && age <= 30) {
         el.textContent = "● 返事済み、待ち受け再開中…"; el.style.color = "#fd6";
       } else {
@@ -234,7 +234,7 @@ function publishState() {
     const on = e => {
       try {
         const d = JSON.parse(e.data);
-        if (d.data && d.data.text) $("reply").textContent = "よねだくん: " + d.data.text;
+        if (d.data && d.data.text) $("reply").textContent = "ベータ: " + d.data.text;
       } catch (err) {}
     };
     es.addEventListener("put", on);
@@ -255,9 +255,9 @@ function logLine(d) {
 }
 
 /* ---------- モード判定 ----------
-   認識結果の表記ゆれ（よねだくん / よねだ君 / 米田くん / ケントゥAI等）を吸収する。 */
+   認識結果の表記ゆれ（ベータ / べーた / ベーター / β等）を吸収する。旧名「よねだくん」「ケントゥAI」でも一応反応する。 */
 let conversation = false;
-const WAKE_RE = /((よねだ|米田|ヨネダ)\s*(くん|君|クン)|(ケントゥ|ケント|けんとぅ|けんと)\s*(AI|エーアイ|えーあい|アイ))/i;
+const WAKE_RE = /(ベーター|べーたー|ベータ|べーた|β|((よねだ|米田|ヨネダ)\s*(くん|君|クン))|((ケントゥ|ケント|けんとぅ|けんと)\s*(AI|エーアイ|えーあい|アイ)))/i;
 const BYE_RE = /(帰って|かえって|帰っ|かえっ)\s*(いい|良い|よい)/;
 function setMode(on, via) {
   if (conversation === on) return;
@@ -266,7 +266,7 @@ function setMode(on, via) {
   el.className = on ? "conversation" : "";
   el.innerHTML = on
     ? "🟢 会話中<small>「帰っていいよ」で待機に戻る</small>"
-    : "💤 待機中<small>「よねだくん」と呼んでね</small>";
+    : "💤 待機中<small>「ベータ」と呼んでね</small>";
   $("modeBtn").textContent = on ? "手動で待機に戻す" : "手動で会話モード開始";
   publishState();
   if (via !== "silent") pushUtterance(on ? "（呼び出し）" : "（帰っていいよ）", on ? "wake" : "bye");
@@ -282,7 +282,7 @@ function sendTest() {
   pushUtterance(text, "utterance");
 }
 
-/* 確定した発話の処理。呼び出し文の続き（「よねだくん、今日何してた？」）は
+/* 確定した発話の処理。呼び出し文の続き（「ベータ、今日何してた？」）は
    続き部分をそのまま発話として送る。 */
 function handleFinal(raw) {
   const text = raw.trim();

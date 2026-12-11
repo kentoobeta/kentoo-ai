@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v9";
+  var APP_VERSION = "v11";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>よねだくん 表示 v9</title>
+<title>ベータ 表示 v11</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -171,7 +171,7 @@
 </style>
 </head>
 <body>
-<div id="badge">● よねだくん接続OK</div>
+<div id="badge">● ベータ接続OK</div>
 <div id="confetti"></div>
 <div id="avatarWrap" class="idle">
   <div id="eventBanner"></div>
@@ -183,7 +183,7 @@
     <div class="cheek l"></div><div class="cheek r"></div>
     <div class="mouth"></div>
   </div>
-  <div id="namePlate">よねだくん</div>
+  <div id="namePlate">ベータ</div>
 </div>
 <div id="subtitle"></div>
 <div id="warn"></div>
