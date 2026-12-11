@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v14";
+  var APP_VERSION = "v15";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 表示 v14</title>
+<title>ベータ 表示 v15</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -233,18 +233,23 @@ if (!room) {
   }
   function maybeHide(delayMs) {
     if (mode !== "standby") return;
-    if (playing || queue.length) return; // 再生終了時に再度呼ばれる
-    if (celebrating || celebrationQueue.length) return; // 喜び終了時に再度呼ばれる
-    if (working) return; // 作業中表示の間は消さない（v9）
     cancelHide();
+    /* お別れ返信の再生を少し待ってから消す。ただし再生キュー等で
+       いつまでも消えないことがあったので、最大10秒で必ず消す（2026-12-12指摘）。 */
+    const wait = Math.min(delayMs == null ? 5000 : delayMs, 5000);
     hideDelayTimer = setTimeout(() => {
       hideDelayTimer = null;
-      if (mode === "standby" && !playing && !queue.length && !working &&
-          !celebrating && !celebrationQueue.length) {
-        clearThinking();
-        setPresent(false);
+      if (mode !== "standby") return;
+      if (playing || queue.length || working || celebrating || celebrationQueue.length) {
+        hideDelayTimer = setTimeout(() => {
+          hideDelayTimer = null;
+          if (mode === "standby") { clearThinking(); setPresent(false); }
+        }, 5000);
+        return;
       }
-    }, delayMs == null ? 5000 : delayMs);
+      clearThinking();
+      setPresent(false);
+    }, wait);
   }
   function onState(st) {
     if (!st || typeof st !== "object" || !st.mode) return;
