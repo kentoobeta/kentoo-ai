@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v19";
+  var APP_VERSION = "v20";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 表示 v19</title>
+<title>ベータ 表示 v20</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -126,7 +126,7 @@
   #avatarWrap.celebrate .mouth{height:40px;margin-top:-10px;border-radius:0 0 999px 999px}
   #avatarWrap.celebrate #namePlate{background:#d97706;box-shadow:0 0 26px rgba(255,215,106,.9)}
   /* イベント名バナー（誰の何か。感謝の言葉そのものは声で返す） */
-  #eventBanner{position:absolute;left:50%;top:-128px;transform:translateX(-50%) scale(.8);
+  #eventBanner{position:absolute;left:0;top:-128px;transform:scale(.8);transform-origin:left bottom;
     width:max-content;max-width:720px;padding:14px 34px;border-radius:999px;
     background:rgba(120,53,15,.94);border:4px solid #ffd76a;color:#fff;
     font-size:38px;font-weight:900;white-space:nowrap;
@@ -134,7 +134,7 @@
     opacity:0;visibility:hidden;transition:opacity .2s,transform .2s,visibility .2s;
     pointer-events:none;z-index:6}
   #avatarWrap.celebrate #eventBanner{opacity:1;visibility:visible;
-    transform:translateX(-50%) scale(1)}
+    transform:scale(1)}
   #avatarWrap.celebrate.thinking #spinnerWrap,#avatarWrap.celebrate.working #spinnerWrap{opacity:0;visibility:hidden}
   /* 紙吹雪・キラキラ（JSが生成して落とす） */
   #confetti{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:5}
