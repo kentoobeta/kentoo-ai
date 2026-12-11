@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v22";
+  var APP_VERSION = "v23";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 表示 v22</title>
+<title>ベータ 表示 v23</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -255,6 +255,7 @@ if (!room) {
     if (!st || typeof st !== "object" || !st.mode) return;
     const prev = mode;
     mode = st.mode;
+    if (prev === mode) return; // 同じ状態の再受信で消去タイマーをリセットしない
     if (mode === "conversation") {
       cancelHide();
       setPresent(true);
