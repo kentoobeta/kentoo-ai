@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v29";
+  var APP_VERSION = "v30";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 表示 v29</title>
+<title>ベータ 表示 v30</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -125,6 +125,12 @@
   @keyframes happyEyes{0%,100%{transform:scaleY(.35)}50%{transform:scaleY(.18)}}
   #avatarWrap.celebrate .mouth{height:40px;margin-top:-10px;border-radius:0 0 999px 999px}
   #avatarWrap.celebrate #namePlate{background:#d97706;box-shadow:0 0 26px rgba(255,215,106,.9)}
+  /* 最上級（1000ビッツ以上／サブギフ5個以上／10サブ以上）はレインボーに光る */
+  #avatarWrap.celebrate-4 .head{animation:rainbowGlow .6s linear infinite}
+  #avatarWrap.celebrate-4 #eventBanner{animation:rainbowBg .6s linear infinite}
+  #avatarWrap.celebrate-4 #namePlate{animation:rainbowBg .6s linear infinite}
+  @keyframes rainbowGlow{0%{border-color:#ff004c;box-shadow:0 0 34px #ff004c}25%{border-color:#ffea00;box-shadow:0 0 34px #ffea00}50%{border-color:#00e676;box-shadow:0 0 34px #00e676}75%{border-color:#2979ff;box-shadow:0 0 34px #2979ff}100%{border-color:#ff004c;box-shadow:0 0 34px #ff004c}}
+  @keyframes rainbowBg{0%{background:#ff004c}25%{background:#ff9100}50%{background:#00c853}75%{background:#2979ff}100%{background:#ff004c}}
   /* イベント名バナー（誰の何か。感謝の言葉そのものは声で返す） */
   #eventBanner{position:absolute;left:0;top:-128px;transform:scale(.8);transform-origin:left bottom;
     width:max-content;max-width:720px;padding:14px 34px;border-radius:999px;
@@ -481,7 +487,7 @@ if (!room) {
       return n >= 1000 ? 4 : n >= 100 ? 3 : n >= 50 ? 2 : 1;
     }
     /* サブスクは1個から感謝量強め。まとめギフト・長期継続は最上級 */
-    if ((Number(ev.amount) || 0) >= 5 || (Number(ev.months) || 0) >= 12) return 4;
+    if ((Number(ev.amount) || 0) >= 5 || (Number(ev.months) || 0) >= 12) return 4; // 10サブ以上もここ
     return 3;
   }
   function eventBannerText(ev) {
