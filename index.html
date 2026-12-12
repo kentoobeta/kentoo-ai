@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v27";
+  var APP_VERSION = "v28";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v27</title>
+<title>ベータ 聞き役 v28</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -55,7 +55,7 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v27</h1>
+<h1>ベータ 聞き役 v28</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -123,7 +123,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=27";
+  location.origin + baseDir + "display.html?room=" + room + "&v=28";
 $("copyUrl").onclick = async () => {
   try { await navigator.clipboard.writeText($("displayUrl").textContent); $("copyMsg").textContent = "コピーしたよ"; }
   catch (e) { $("copyMsg").textContent = "コピーできなかった。URLを直接選択してね"; }

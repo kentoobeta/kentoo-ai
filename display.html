@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v27";
+  var APP_VERSION = "v28";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 表示 v27</title>
+<title>ベータ 表示 v28</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -241,7 +241,7 @@ if (!room) {
     cancelHide();
     /* お別れ返信の再生を少し待ってから消す。ただし再生キュー等で
        いつまでも消えないことがあったので、最大10秒で必ず消す（2026-12-12指摘）。 */
-    const wait = Math.min(delayMs == null ? 5000 : delayMs, 5000);
+    const wait = Math.min(delayMs == null ? 5000 : delayMs, 15000);
     hideDelayTimer = setTimeout(() => {
       hideDelayTimer = null;
       if (mode !== "standby") return;
@@ -269,7 +269,7 @@ if (!room) {
          お別れ返信を待つため少し遅らせて消す。 */
       if (prev === null && !playing && !queue.length &&
           !celebrating && !celebrationQueue.length) setPresent(false);
-      else maybeHide(5000);
+      else maybeHide(15000); // お別れの一言を言ってから消えるよう長めに待つ
     }
   }
   let statePollInFlight = false;
