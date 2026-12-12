@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v26";
+  var APP_VERSION = "v27";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 表示 v26</title>
+<title>ベータ 表示 v27</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;background:transparent;overflow:hidden;
@@ -135,6 +135,11 @@
     pointer-events:none;z-index:6}
   #avatarWrap.celebrate #eventBanner{opacity:1;visibility:visible;
     transform:scale(1)}
+  /* バナー揃え（聞き役で選択。左=左端から右へ、真ん中=アバター中心、右=右端から左へ） */
+  #avatarWrap.banner-center #eventBanner{left:50%;transform:translateX(-50%) scale(.8);transform-origin:center bottom}
+  #avatarWrap.banner-center.celebrate #eventBanner{transform:translateX(-50%) scale(1)}
+  #avatarWrap.banner-right #eventBanner{left:auto;right:0;transform:scale(.8);transform-origin:right bottom}
+  #avatarWrap.banner-right.celebrate #eventBanner{transform:scale(1)}
   #avatarWrap.celebrate.thinking #spinnerWrap,#avatarWrap.celebrate.working #spinnerWrap{opacity:0;visibility:hidden}
   /* 紙吹雪・キラキラ（JSが生成して落とす） */
   #confetti{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:5}
@@ -610,6 +615,16 @@ if (!room) {
         pollInFlight = false;
       });
   }
+  async function pollBannerAlign() {
+    try {
+      const r = await fetch(`${DATABASE_URL}/rooms/${room}/kentooai/bannerAlign.json`, { cache: "no-store" });
+      if (!r.ok) return;
+      const v = await r.json();
+      const wrap = $("avatarWrap");
+      wrap.classList.toggle("banner-center", v === "center");
+      wrap.classList.toggle("banner-right", v === "right");
+    } catch (e) {}
+  }
   /* 統一ループ: 応答が返ったら次を即つなぐので、タイマー間引きに依存しない。
      1周ごとに reply/state を見て、status/考え中/events は1周おき。
      周回の合間の短い待ちは Worker のtickでも起こす（ページ側タイマーが
@@ -640,6 +655,7 @@ if (!room) {
           await pollThinking();
           await pollEvents();
         }
+        if (cycle % 10 === 0) await pollBannerAlign();
       } catch (e) {}
       await briefWait();
     }
