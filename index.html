@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v32";
+  var APP_VERSION = "v33";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v32</title>
+<title>ベータ 聞き役 v33</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -56,7 +56,7 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v32</h1>
+<h1>ベータ 聞き役 v33</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -595,6 +595,7 @@ const KickChat = (() => {
   const FALLBACK_KEYS = ["34bf7a0ff419a2a775b9", "32cbd69e4b950bf97679"];
   let ws = null, generation = 0, retryMs = 3000, retryTimer = null, pingTimer = null;
   const seenIds = new Set();
+  const debugSeen = {}; /* 未知イベント名 → 最終記録時刻（v33） */
   const savedSlug = (localStorage.getItem("kentooai-kick-slug") || "").trim();
   if (savedSlug) $("kickSlug").value = savedSlug;
   const savedRoom = (localStorage.getItem("kentooai-kick-chatroom-id") || "").trim();
@@ -619,9 +620,35 @@ const KickChat = (() => {
       return;
     }
     const parsed = parseKickMessage(raw);
-    if (!parsed) return;
+    if (!parsed) {
+      /* v33: 未知イベントの記録。2026-12-14の実配信でサブスク/サブギフト/KICKsが
+         1件も届かなかったため、次回実物が飛んだ時に「何という名前で・どの
+         チャンネルに来たか」を後から確認できるよう、チャット以外のイベント名を
+         ログとRTDB debugへ残す（同じ名前は10分に1回まで）。 */
+      const evName = msg && msg.event ? String(msg.event) : "";
+      if (evName && !evName.startsWith("pusher") &&
+          !evName.endsWith("ChatMessageEvent")) {
+        const now = Date.now();
+        if (!debugSeen[evName] || now - debugSeen[evName] > 600000) {
+          debugSeen[evName] = now;
+          const label = "[Kick未知イベント] " + evName +
+            (msg.channel ? " @" + msg.channel : "");
+          logLine({ text: label, ts: now, kind: "debug" });
+          fetch(api("debug"), { method: "POST", body: JSON.stringify(
+            { text: label, ts: now, kind: "kick-unknown-event" }) }).catch(() => {});
+        }
+      }
+      return;
+    }
     if (parsed.event) {
       const ev = parsed.event;
+      /* v33: chatrooms/channel 両購読で同じイベントが二重に来ても、
+         id無しでも10秒以内の同内容は1回だけにする（二重お礼防止） */
+      const fp = [ev.type, ev.user, ev.amount || "", ev.recipient || "",
+                  ev.months || ""].join("|");
+      const now = Date.now();
+      if (debugSeen["fp:" + fp] && now - debugSeen["fp:" + fp] < 10000) return;
+      debugSeen["fp:" + fp] = now;
       if (ev.id) {
         if (seenIds.has(ev.id)) return;
         seenIds.add(ev.id);
@@ -665,7 +692,7 @@ const KickChat = (() => {
     } catch (e) { return null; } finally { clearTimeout(to); }
   }
   /* 1つの接続先で購読成功まで試す。成功でtrue、失敗でfalse */
-  function tryConnect(gen, url, chatroomId, label) {
+  function tryConnect(gen, url, chatroomId, label, channelId) {
     return new Promise(resolve => {
       let settled = false;
       const done = ok => { if (!settled) { settled = true; clearTimeout(to); resolve(ok); } };
@@ -680,9 +707,17 @@ const KickChat = (() => {
         if (msg && msg.event === "pusher:connection_established") {
           sock.send(JSON.stringify({ event: "pusher:subscribe",
             data: { channel: "chatrooms." + chatroomId + ".v2" } }));
+          /* v33: サブスク/KICKs系が channel 側に流れる可能性に備え、
+             channel.{id} も購読する（重複は seenIds / 同名イベントで吸収）。
+             購読失敗してもチャット側が生きていれば続行する。 */
+          if (channelId) {
+            sock.send(JSON.stringify({ event: "pusher:subscribe",
+              data: { channel: "channel." + channelId } }));
+          }
           return;
         }
         if (msg && msg.event === "pusher_internal:subscription_succeeded") {
+          if (msg.channel && !String(msg.channel).startsWith("chatrooms.")) return;
           retryMs = 3000;
           setStatus("Kick接続済み（chatroom " + chatroomId + "）", true);
           clearInterval(pingTimer);
@@ -692,7 +727,11 @@ const KickChat = (() => {
           done(true);
           return;
         }
-        if (msg && msg.event === "pusher:error") { done(false); return; }
+        if (msg && msg.event === "pusher:error") {
+          /* channel側だけ購読失敗しても、チャット購読が済んでいれば落とさない */
+          if (!settled) done(false);
+          return;
+        }
         handleRaw(String(e.data));
       };
       sock.onerror = () => { if (!settled) done(false); };
@@ -715,17 +754,19 @@ const KickChat = (() => {
     clearTimeout(retryTimer); clearInterval(pingTimer);
     try { if (ws) ws.close(); } catch (e) {}
     let chatroomId = manualId, channelId = null;
-    if (!chatroomId) {
-      setStatus("Kick chatroom ID取得中… " + slug, false);
-      try {
-        const r = await fetch("https://kick.com/api/v2/channels/" + encodeURIComponent(slug),
-          { headers: { "Accept": "application/json" } });
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        const d = await r.json();
-        channelId = d && d.id;
-        chatroomId = d && d.chatroom && d.chatroom.id;
-        if (!chatroomId) throw new Error("chatroom IDがレスポンスにない");
-      } catch (e) {
+    /* v33: channel.{id} 購読のため、手入力chatroom IDでも channel ID を取りに行く。
+       取得失敗しても手入力IDがあればチャット購読だけで続行する。 */
+    setStatus("Kick chatroom ID取得中… " + slug, false);
+    try {
+      const r = await fetch("https://kick.com/api/v2/channels/" + encodeURIComponent(slug),
+        { headers: { "Accept": "application/json" } });
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      const d = await r.json();
+      channelId = d && d.id;
+      if (!chatroomId) chatroomId = d && d.chatroom && d.chatroom.id;
+      if (!chatroomId) throw new Error("chatroom IDがレスポンスにない");
+    } catch (e) {
+      if (!chatroomId) {
         scheduleReconnect(gen, "chatroom ID取得失敗: " + (e && e.message || e) +
           "（右の欄にchatroom IDを直接入れてもOK）");
         return;
@@ -748,7 +789,7 @@ const KickChat = (() => {
     }
     for (const c of candidates) {
       if (gen !== generation) return;
-      if (await tryConnect(gen, c.url, chatroomId, c.label)) return;
+      if (await tryConnect(gen, c.url, chatroomId, c.label, channelId)) return;
     }
     scheduleReconnect(gen, "Kick Pusher接続失敗");
   }
