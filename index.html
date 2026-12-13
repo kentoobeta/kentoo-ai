@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v31";
+  var APP_VERSION = "v32";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v31</title>
+<title>ベータ 聞き役 v32</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -56,7 +56,7 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v31</h1>
+<h1>ベータ 聞き役 v32</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -94,7 +94,7 @@
     <span id="chatStatus">未接続</span>
   </div>
   <div id="latestComment"></div>
-  <p class="hint" style="margin-top:16px">Kickコメント読み取り（ログイン不要・非公式の読み取り方式）。コメントがベータに送られるのは会話モード中だけ。サブスク系イベントは待機中でも拾って送る。chatroom IDが自動で取れない時だけ右の欄に直接入れてね。</p>
+  <p class="hint" style="margin-top:16px">Kickコメント読み取り（ログイン不要・非公式の読み取り方式）。コメントがベータに送られるのは会話モード中だけ。サブスク／KICKsは待機中でも拾って送る。chatroom IDが自動で取れない時だけ右の欄に直接入れてね。</p>
   <div class="row">
     <input id="kickSlug" type="text" value="kentoobeta" placeholder="Kickチャンネル名（例: kentoobeta）" autocomplete="off" spellcheck="false">
     <input id="kickChatroomId" type="text" placeholder="chatroom ID（任意・自動取得失敗時）" autocomplete="off" spellcheck="false" style="flex:0 1 260px;min-width:180px">
@@ -132,7 +132,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=31";
+  location.origin + baseDir + "display.html?room=" + room + "&v=32";
 $("copyUrl").onclick = async () => {
   try { await navigator.clipboard.writeText($("displayUrl").textContent); $("copyMsg").textContent = "コピーしたよ"; }
   catch (e) { $("copyMsg").textContent = "コピーできなかった。URLを直接選択してね"; }
@@ -223,7 +223,8 @@ function pushComment(user, text, platform) {
 function pushEvent(ev) {
   const data = Object.assign({}, ev, { ts: Date.now() });
   const label = (data.platform === "kick" ? "[Kick] " : "") + (data.type === "bits"
-    ? `${data.user} ${data.amount}ビッツ`
+    ? `${data.user} ${data.amount > 0 ? data.amount : ""}${data.platform === "kick" ? "KICKs" : "ビッツ"}` +
+      (data.giftName ? `（${data.giftName}）` : "")
     : `${data.user} サブスク` +
       (data.recipient ? ` → ${data.recipient}` : "") +
       (data.amount > 1 ? ` ×${data.amount}` : "") +
@@ -528,7 +529,7 @@ const TwitchChat = (() => {
    chatrooms.{id}.v2 を購読する。接続情報はまず公式寄りの
    POST web.kick.com/api/v1/realtime/channels/{channelId}/chat/connection を試し、
    取れなければ既知のPusher app key（新→旧の順）へフォールバックする。
-   コメントは会話モード中のみ、サブスク系イベントは待機中でも送る。 */
+   コメントは会話モード中のみ、サブスク／KICKsは待機中でも送る。 */
 function cleanKickText(text) {
   return String(text || "")
     .replace(/\[emote:\d+:([^\]]+)\]/g, "$1")
@@ -555,6 +556,29 @@ function parseKickMessage(raw) {
       user: data.gifter_username || data.username || "匿名",
       msgId: "kick-subgift",
       ...(gifted.length ? { amount: gifted.length, recipient: gifted.join(", ") } : {}),
+      ...(data.id ? { id: String(data.id) } : {}) } };
+  }
+  /* KICKs（Kickのビッツ相当、v32）。Pusherでは GiftEvent で届く。
+     公式webhook（kicks.gifted）の gift:{amount,name,message} 形と、
+     Pusher側の素朴な形のどちらでも拾えるよう、候補フィールドを広めに見る。
+     喜び方・お礼のノリはビッツと同じ（type:"bits" で送る）。 */
+  if (/(^|[\\/.])GiftEvent$/.test(ev) || /KicksGiftedEvent$/.test(ev) ||
+      ev === "kicks.gifted") {
+    const gift = (data.gift && typeof data.gift === "object") ? data.gift : {};
+    const amount = parseInt(
+      gift.amount ?? data.amount ?? data.kicks_amount ?? data.kicks ??
+      data.gift_amount ?? gift.price ?? data.price, 10);
+    const sender = data.sender || data.user || {};
+    const user = data.is_anonymous ? "匿名" :
+      (typeof sender === "string" ? sender : sender.username) ||
+      data.gifter_username || data.username || "匿名";
+    const giftName = cleanKickText(gift.name || data.gift_name || "");
+    const text = cleanKickText(gift.message || data.message || data.content || "");
+    return { event: { type: "bits", platform: "kick", currency: "KICKs",
+      user, msgId: "kick-kicks",
+      ...(amount > 0 ? { amount } : {}),
+      ...(giftName ? { giftName } : {}),
+      ...(text ? { text } : {}),
       ...(data.id ? { id: String(data.id) } : {}) } };
   }
   if (/SubscriptionEvent$/.test(ev)) {
