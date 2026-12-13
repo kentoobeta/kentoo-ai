@@ -1,4 +1,4 @@
-# ベータ 二人配信ツール（プロトタイプ v12）
+# ベータ 二人配信ツール（プロトタイプ v31）
 
 2026-12-11に「よねだくん」から「ベータ」に改名（旧名「よねだくん」「ケントゥAI」でも呼び出しに一応反応する）。
 
@@ -26,7 +26,7 @@ localStorage（`kentooai-room`）に保存される。ルールは既存の `roo
 ## 使い方
 
 1. 聞き役ページ（`index.html`）を Chrome / Edge で開き、「聞き取りを始める」→マイク許可
-2. ページに表示されるOBS用URL（`display.html?room=...&v=12`）をOBSのブラウザソースに貼る
+2. ページに表示されるOBS用URL（`display.html?room=...&v=31`）をOBSのブラウザソースに貼る
    （幅1920・高さ1080。「表示されていないときにソースをシャットダウン」はOFF推奨）
 3. 「ベータ」と呼ぶと会話モード開始。「ベータ、今日何してた？」のように
    続きを話すとそのまま発話として送られる
@@ -289,3 +289,25 @@ python3 -m http.server 8766 --directory ~/workspace/kentoo-ai
 - 修正: display/聞き役とも長命接続を全廃し、ETag条件付き連鎖ポーリングに統一（変化なしは304）。
 - 聞き役に「字幕側の認識を使う」チェックを追加。字幕と同時使用時はONにして認識競合を回避する。
 - 公開後、聞き役ページ再読み込み＋OBSベータソース再読み込みが必要。
+
+## v31 (2026-12-14): Kickコメント対応
+- 聞き役（index.html）にKickコメント読み取りを追加。slug初期値 `kentoobeta`（入力欄・localStorage保存）。
+  chatroom IDは `GET https://kick.com/api/v2/channels/{slug}` で自動解決する
+  （2026-12-14実地確認: kentoobeta は channel 10015914 / chatroom 9865757、
+  `Access-Control-Allow-Origin` がOriginをエコーするのでブラウザCORSも通る見込み）。
+  取得失敗時は状態表示に理由を出し、chatroom ID直接入力欄でも接続できる。
+- 接続はPusher WebSocketで `chatrooms.{id}.v2` を購読。
+  まず `POST web.kick.com/api/v1/realtime/channels/{channelId}/chat/connection` で
+  接続情報取得を試し（2026-12-14時点では400/CORS不可で実質フォールバック頼み）、
+  失敗時は既知keyへフォールバック: 新 `34bf7a0ff419a2a775b9`（us2、購読成功を実地確認）
+  → 旧 `32cbd69e4b950bf97679`（同日時点で接続不可だったが念のため残置）。
+  ping/pong・自動再接続（指数バックオフ）あり。
+- KickコメントはTwitchと同じく会話モード中のみ `comments` へ
+  `{user, text, ts, platform:"kick"}` で送る（Twitch側は `platform:"twitch"`）。
+  エモートトークン `[emote:id:name]` は名前だけ残す。
+- Kickサブスク系（`SubscriptionEvent` / `GiftedSubscriptionsEvent`）は待機中でも
+  `events` へ `{type:"sub", platform:"kick", user, months?, amount?, recipient?}` で送る。
+- 聞き役ページにKick接続状態と最新Kickコメント表示を追加。
+- ついでに、参照だけで定義が無かった送信ログ表示 `logLine` を実装した。
+- 公開後は聞き役ページ再読み込み（自動更新チェックあり）。displayは版表記のみ更新なので
+  OBS側の貼り直しは不要（気になる場合はソース再読み込み）。

@@ -6,7 +6,7 @@
 <script>
 /* 自動更新チェック: version.json が新しければキャッシュを避けて1回だけ再読み込み */
 (function(){
-  var APP_VERSION = "v30";
+  var APP_VERSION = "v31";
   try{
     fetch("version.json?t=" + Date.now(), {cache:"no-store"})
       .then(function(r){ return r.ok ? r.json() : null; })
@@ -23,7 +23,7 @@
   }catch(e){}
 })();
 </script>
-<title>ベータ 聞き役 v30</title>
+<title>ベータ 聞き役 v31</title>
 <style>
   *{box-sizing:border-box}
   body{margin:0;font-family:"Hiragino Maru Gothic ProN","M PLUS Rounded 1c",system-ui,sans-serif;background:#16121f;color:#eee;padding:20px;max-width:760px;margin:0 auto}
@@ -44,8 +44,9 @@
   .url{word-break:break-all;background:#100c18;padding:10px;border-radius:8px;font-size:13px}
   .hint{color:#aa9;font-size:13px;line-height:1.7}
   #status{margin-left:12px;color:#9f9}
-  #chatStatus{color:#fbbf24;font-weight:700}
-  #chatStatus.ok{color:#4ade80}
+  #chatStatus,#kickStatus{color:#fbbf24;font-weight:700}
+  #chatStatus.ok,#kickStatus.ok{color:#4ade80}
+  #latestKickComment{color:#cbd5e1;font-size:14px;margin-top:10px;word-break:break-word;min-height:20px}
   #latestComment{color:#cbd5e1;font-size:14px;margin-top:10px;word-break:break-word;min-height:20px}
   #log{list-style:none;margin:0;padding:0;font-size:14px;line-height:1.8;max-height:220px;overflow:auto}
   #log .t{color:#887;font-size:12px;margin-right:8px}
@@ -55,7 +56,7 @@
 </style>
 </head>
 <body>
-<h1>ベータ 聞き役 v30</h1>
+<h1>ベータ 聞き役 v31</h1>
 <p class="sub">「ベータ」と呼ぶと会話モード、「帰っていいよ」で待機に戻る。会話中の発話は中継サーバー経由でベータに届き、返事の声はOBS側（display）で再生される。このページでは返事の音は鳴らない（マイクへの回り込み防止）。</p>
 
 <div class="card">
@@ -93,6 +94,14 @@
     <span id="chatStatus">未接続</span>
   </div>
   <div id="latestComment"></div>
+  <p class="hint" style="margin-top:16px">Kickコメント読み取り（ログイン不要・非公式の読み取り方式）。コメントがベータに送られるのは会話モード中だけ。サブスク系イベントは待機中でも拾って送る。chatroom IDが自動で取れない時だけ右の欄に直接入れてね。</p>
+  <div class="row">
+    <input id="kickSlug" type="text" value="kentoobeta" placeholder="Kickチャンネル名（例: kentoobeta）" autocomplete="off" spellcheck="false">
+    <input id="kickChatroomId" type="text" placeholder="chatroom ID（任意・自動取得失敗時）" autocomplete="off" spellcheck="false" style="flex:0 1 260px;min-width:180px">
+    <button id="kickReconnect" class="sub2" type="button">このチャンネルに接続</button>
+    <span id="kickStatus">未接続</span>
+  </div>
+  <div id="latestKickComment"></div>
 </div>
 
 <div class="card">
@@ -123,7 +132,7 @@ localStorage.setItem("kentooai-room", room);
 const $ = id => document.getElementById(id);
 const baseDir = location.pathname.replace(/[^/]*$/, "");
 $("displayUrl").textContent =
-  location.origin + baseDir + "display.html?room=" + room + "&v=30";
+  location.origin + baseDir + "display.html?room=" + room + "&v=31";
 $("copyUrl").onclick = async () => {
   try { await navigator.clipboard.writeText($("displayUrl").textContent); $("copyMsg").textContent = "コピーしたよ"; }
   catch (e) { $("copyMsg").textContent = "コピーできなかった。URLを直接選択してね"; }
@@ -190,8 +199,20 @@ function pushUtterance(text, kind) {
     .then(r => { if (!r.ok) throw new Error(r.status); logLine(data); })
     .catch(() => logLine({ text: "（送信失敗）" + text, ts: data.ts, kind: "error" }));
 }
-function pushComment(user, text) {
-  const data = { user, text, ts: Date.now() };
+function logLine(data) {
+  try {
+    const li = document.createElement("li");
+    const t = document.createElement("span"); t.className = "t";
+    t.textContent = new Date(data.ts || Date.now()).toLocaleTimeString("ja-JP");
+    const k = document.createElement("span"); k.className = "kind";
+    k.textContent = data.kind || "";
+    li.append(t, k, document.createTextNode(data.text || ""));
+    const log = $("log"); log.prepend(li);
+    while (log.children.length > 50) log.lastChild.remove();
+  } catch (e) {}
+}
+function pushComment(user, text, platform) {
+  const data = { user, text, ts: Date.now(), platform: platform || "twitch" };
   fetch(api("comments"), { method: "POST", body: JSON.stringify(data) })
     .then(r => { if (!r.ok) throw new Error(r.status);
                  logLine({ text: user + ": " + text, ts: data.ts, kind: "comment" }); })
@@ -201,12 +222,12 @@ function pushComment(user, text) {
 /* サブスク/ビッツイベント（v9）。会話モードでなくても必ず送る。 */
 function pushEvent(ev) {
   const data = Object.assign({}, ev, { ts: Date.now() });
-  const label = data.type === "bits"
+  const label = (data.platform === "kick" ? "[Kick] " : "") + (data.type === "bits"
     ? `${data.user} ${data.amount}ビッツ`
     : `${data.user} サブスク` +
       (data.recipient ? ` → ${data.recipient}` : "") +
       (data.amount > 1 ? ` ×${data.amount}` : "") +
-      (data.months ? `（${data.months}か月）` : "");
+      (data.months ? `（${data.months}か月）` : ""));
   fetch(api("events"), { method: "POST", body: JSON.stringify(data) })
     .then(r => { if (!r.ok) throw new Error(r.status);
                  logLine({ text: label, ts: data.ts, kind: data.type }); })
@@ -460,13 +481,13 @@ const TwitchChat = (() => {
         seenEventIds.add(ev.id);
         if (seenEventIds.size > 500) seenEventIds.clear();
       }
-      pushEvent(ev); // 待機中でも送る（v9）
+      pushEvent(Object.assign({ platform: "twitch" }, ev)); // 待機中でも送る（v9）
       return;
     }
     const { user, text } = parsed.comment;
     $("latestComment").textContent = "最新コメント: " + user + ": " + text +
       (conversation ? "" : "（待機中なので未送信）");
-    if (conversation) pushComment(user, text);
+    if (conversation) pushComment(user, text, "twitch");
   }
   function connect() {
     const ch = normalize($("twitchChannel").value) || "kentoobeta";
@@ -496,6 +517,220 @@ const TwitchChat = (() => {
   }
   $("chatReconnect").onclick = connect;
   $("twitchChannel").addEventListener("keydown", e => { if (e.key === "Enter") connect(); });
+  connect();
+  return { connect };
+})();
+
+
+/* ---------- Kickチャット読み取り（v31、非公式Pusher方式） ----------
+   ログイン不要。slug → GET kick.com/api/v2/channels/{slug} で chatroom id を解決し
+   （CORSはOriginエコーで通ることを2026-12-14に実地確認）、Pusher WebSocketで
+   chatrooms.{id}.v2 を購読する。接続情報はまず公式寄りの
+   POST web.kick.com/api/v1/realtime/channels/{channelId}/chat/connection を試し、
+   取れなければ既知のPusher app key（新→旧の順）へフォールバックする。
+   コメントは会話モード中のみ、サブスク系イベントは待機中でも送る。 */
+function cleanKickText(text) {
+  return String(text || "")
+    .replace(/\[emote:\d+:([^\]]+)\]/g, "$1")
+    .replace(/\s+/g, " ").trim();
+}
+/* Pusherメッセージ1件を解析して {comment}/{event}/null を返す（DOMに触らない純粋関数）。 */
+function parseKickMessage(raw) {
+  let msg;
+  try { msg = JSON.parse(raw); } catch (e) { return null; }
+  if (!msg || !msg.event) return null;
+  let data = msg.data;
+  if (typeof data === "string") { try { data = JSON.parse(data); } catch (e) { data = {}; } }
+  data = data || {};
+  const ev = String(msg.event);
+  if (ev.endsWith("ChatMessageEvent")) {
+    const user = (data.sender && data.sender.username) || data.username || "";
+    const text = cleanKickText(data.content);
+    if (!user || !text) return null;
+    return { comment: { user, text, ...(data.id ? { id: String(data.id) } : {}) } };
+  }
+  if (/GiftedSubscriptionsEvent$/.test(ev)) {
+    const gifted = Array.isArray(data.gifted_usernames) ? data.gifted_usernames : [];
+    return { event: { type: "sub", platform: "kick",
+      user: data.gifter_username || data.username || "匿名",
+      msgId: "kick-subgift",
+      ...(gifted.length ? { amount: gifted.length, recipient: gifted.join(", ") } : {}),
+      ...(data.id ? { id: String(data.id) } : {}) } };
+  }
+  if (/SubscriptionEvent$/.test(ev)) {
+    const months = parseInt(data.months, 10);
+    return { event: { type: "sub", platform: "kick",
+      user: data.username || (data.sender && data.sender.username) || "匿名",
+      msgId: "kick-sub",
+      ...(months > 0 ? { months } : {}),
+      ...(data.id ? { id: String(data.id) } : {}) } };
+  }
+  return null;
+}
+const KickChat = (() => {
+  const FALLBACK_KEYS = ["34bf7a0ff419a2a775b9", "32cbd69e4b950bf97679"];
+  let ws = null, generation = 0, retryMs = 3000, retryTimer = null, pingTimer = null;
+  const seenIds = new Set();
+  const savedSlug = (localStorage.getItem("kentooai-kick-slug") || "").trim();
+  if (savedSlug) $("kickSlug").value = savedSlug;
+  const savedRoom = (localStorage.getItem("kentooai-kick-chatroom-id") || "").trim();
+  if (savedRoom) $("kickChatroomId").value = savedRoom;
+  function setStatus(text, ok) {
+    const el = $("kickStatus");
+    el.textContent = text;
+    el.className = ok ? "ok" : "";
+  }
+  function scheduleReconnect(gen, reason) {
+    if (gen !== generation) return;
+    clearTimeout(retryTimer); clearInterval(pingTimer);
+    setStatus((reason ? reason + "（" : "切断（") + Math.round(retryMs / 1000) + "秒後に再接続）", false);
+    retryTimer = setTimeout(() => { if (gen === generation) connect(); }, retryMs);
+    retryMs = Math.min(retryMs * 2, 30000);
+  }
+  function handleRaw(raw) {
+    let msg = null;
+    try { msg = JSON.parse(raw); } catch (e) {}
+    if (msg && msg.event === "pusher:ping") {
+      try { ws.send(JSON.stringify({ event: "pusher:pong", data: {} })); } catch (e) {}
+      return;
+    }
+    const parsed = parseKickMessage(raw);
+    if (!parsed) return;
+    if (parsed.event) {
+      const ev = parsed.event;
+      if (ev.id) {
+        if (seenIds.has(ev.id)) return;
+        seenIds.add(ev.id);
+        if (seenIds.size > 500) seenIds.clear();
+      }
+      pushEvent(ev); // 待機中でも送る
+      return;
+    }
+    const { user, text } = parsed.comment;
+    $("latestKickComment").textContent = "最新Kickコメント: " + user + ": " + text +
+      (conversation ? "" : "（待機中なので未送信）");
+    if (conversation) pushComment(user, text, "kick");
+  }
+  /* realtime接続情報レスポンス（形が不定）からPusher key/cluster/urlを拾う */
+  function extractPusherInfo(obj, depth) {
+    if (!obj || typeof obj !== "object" || depth > 6) return null;
+    let key = obj.key || obj.app_key || obj.appKey || obj.pusher_key || null;
+    let cluster = obj.cluster || obj.pusher_cluster || null;
+    let url = obj.url || obj.ws_url || obj.websocket_url || obj.endpoint || null;
+    if (url && typeof url === "string" && url.includes("pusher.com")) return { url };
+    if (key && typeof key === "string" && /^[a-z0-9]{16,}$/i.test(key))
+      return { key, cluster: cluster || "us2" };
+    for (const v of Object.values(obj)) {
+      const found = extractPusherInfo(v, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  async function fetchRealtimeInfo(channelId) {
+    if (!channelId) return null;
+    const ctrl = new AbortController();
+    const to = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const r = await fetch(
+        "https://web.kick.com/api/v1/realtime/channels/" + channelId + "/chat/connection",
+        { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ client: { id: "kentooai", type: "web" } }),
+          signal: ctrl.signal });
+      if (!r.ok) return null;
+      return extractPusherInfo(await r.json(), 0);
+    } catch (e) { return null; } finally { clearTimeout(to); }
+  }
+  /* 1つの接続先で購読成功まで試す。成功でtrue、失敗でfalse */
+  function tryConnect(gen, url, chatroomId, label) {
+    return new Promise(resolve => {
+      let settled = false;
+      const done = ok => { if (!settled) { settled = true; clearTimeout(to); resolve(ok); } };
+      const to = setTimeout(() => { try { sock.close(); } catch (e) {} done(false); }, 10000);
+      setStatus("Kick接続中… " + label, false);
+      const sock = new WebSocket(url);
+      ws = sock;
+      sock.onmessage = e => {
+        if (gen !== generation) return;
+        let msg = null;
+        try { msg = JSON.parse(String(e.data)); } catch (err) {}
+        if (msg && msg.event === "pusher:connection_established") {
+          sock.send(JSON.stringify({ event: "pusher:subscribe",
+            data: { channel: "chatrooms." + chatroomId + ".v2" } }));
+          return;
+        }
+        if (msg && msg.event === "pusher_internal:subscription_succeeded") {
+          retryMs = 3000;
+          setStatus("Kick接続済み（chatroom " + chatroomId + "）", true);
+          clearInterval(pingTimer);
+          pingTimer = setInterval(() => {
+            try { sock.send(JSON.stringify({ event: "pusher:ping", data: {} })); } catch (err) {}
+          }, 30000);
+          done(true);
+          return;
+        }
+        if (msg && msg.event === "pusher:error") { done(false); return; }
+        handleRaw(String(e.data));
+      };
+      sock.onerror = () => { if (!settled) done(false); };
+      sock.onclose = () => {
+        if (gen !== generation) return;
+        if (!settled) done(false);
+        else scheduleReconnect(gen);
+      };
+    });
+  }
+  async function connect() {
+    const slug = ($("kickSlug").value || "").trim().toLowerCase()
+      .replace(/^@/, "").replace(/[^a-z0-9_-]/g, "") || "kentoobeta";
+    $("kickSlug").value = slug;
+    localStorage.setItem("kentooai-kick-slug", slug);
+    const manualId = ($("kickChatroomId").value || "").trim().replace(/[^0-9]/g, "");
+    $("kickChatroomId").value = manualId;
+    localStorage.setItem("kentooai-kick-chatroom-id", manualId);
+    const gen = ++generation;
+    clearTimeout(retryTimer); clearInterval(pingTimer);
+    try { if (ws) ws.close(); } catch (e) {}
+    let chatroomId = manualId, channelId = null;
+    if (!chatroomId) {
+      setStatus("Kick chatroom ID取得中… " + slug, false);
+      try {
+        const r = await fetch("https://kick.com/api/v2/channels/" + encodeURIComponent(slug),
+          { headers: { "Accept": "application/json" } });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        const d = await r.json();
+        channelId = d && d.id;
+        chatroomId = d && d.chatroom && d.chatroom.id;
+        if (!chatroomId) throw new Error("chatroom IDがレスポンスにない");
+      } catch (e) {
+        scheduleReconnect(gen, "chatroom ID取得失敗: " + (e && e.message || e) +
+          "（右の欄にchatroom IDを直接入れてもOK）");
+        return;
+      }
+    }
+    if (gen !== generation) return;
+    const candidates = [];
+    const info = await fetchRealtimeInfo(channelId);
+    if (gen !== generation) return;
+    if (info && info.url) candidates.push({ url: info.url, label: "realtime情報" });
+    else if (info && info.key) candidates.push({
+      url: "wss://ws-" + (info.cluster || "us2") + ".pusher.com/app/" + info.key +
+           "?protocol=7&client=js&version=7.6.0&flash=false", label: "realtime情報" });
+    for (const key of FALLBACK_KEYS) {
+      if (info && info.key === key) continue;
+      candidates.push({
+        url: "wss://ws-us2.pusher.com/app/" + key +
+             "?protocol=7&client=js&version=7.6.0&flash=false",
+        label: "key " + key.slice(0, 6) + "…" });
+    }
+    for (const c of candidates) {
+      if (gen !== generation) return;
+      if (await tryConnect(gen, c.url, chatroomId, c.label)) return;
+    }
+    scheduleReconnect(gen, "Kick Pusher接続失敗");
+  }
+  $("kickReconnect").onclick = connect;
+  $("kickSlug").addEventListener("keydown", e => { if (e.key === "Enter") connect(); });
+  $("kickChatroomId").addEventListener("keydown", e => { if (e.key === "Enter") connect(); });
   connect();
   return { connect };
 })();
